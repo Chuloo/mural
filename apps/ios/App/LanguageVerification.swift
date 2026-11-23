@@ -168,6 +168,7 @@ extension AudioVerification {
                 "el": "Αν άνοιγες μια καφετέρια, πώς θα κρατούσες προσιτές τις τιμές χρησιμοποιώντας τοπικά υλικά;",
                 "tl": "Kung magbubukas ka ng kapihan, paano mo mapapanatiling abot-kaya ang mga presyo habang gumagamit ng mga lokal na sangkap?",
                 "nl": "Als je een café zou openen, hoe zou je lokale producten en betaalbare prijzen combineren?",
+                "he": "אם היינו פותחים בית קפה, איך היינו בוחרים מוצרים מקומיים ושומרים על מחירים סבירים?",
                 "ru": "Если бы ты открыл кафе, как бы ты использовал местные продукты и сохранял доступные цены?"
             ]
             for reply in ["I am learning. How can I politely order a coffee?", advanced[id] ?? "Tell me more."] {
@@ -192,7 +193,7 @@ extension AudioVerification {
             }
             report.pinyinAvailable = MandarinPinyin.reading(coordinator.caption) != nil
             report.translated = await waitFor(20) { !coordinator.meaning.isEmpty && !coordinator.translating }
-            let lookupWords = ["de": "Kaffee", "it": "caffè", "pt": "café", "zh": "咖啡", "sr": "kafa", "el": "καφές", "tl": "kape", "nl": "koffie", "ru": "кофе"]
+            let lookupWords = ["de": "Kaffee", "it": "caffè", "pt": "café", "zh": "咖啡", "sr": "kafa", "el": "καφές", "tl": "kape", "nl": "koffie", "ru": "кофе", "he": "קפה"]
             do {
                 let result = try await coordinator.lookup(word: lookupWords[id] ?? coordinator.language.greetingWord, sentence: coordinator.caption)
                 report.lookupReturned = !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

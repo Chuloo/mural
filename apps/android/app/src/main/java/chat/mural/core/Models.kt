@@ -93,7 +93,15 @@ data class WordProposal(
     val lemma: String, val meaning: String, val form: String, val kind: EvidenceKind,
     val confidence: Double, val sourceIDs: List<String>, val quote: String,
     val language: String = LanguageRegistry.defaultID
-) { val key get() = "${language}|${lemma.trim().lowercase().canonical()}|${meaning.lowercase().canonical()}" }
+) {
+    val key: String get() {
+        val headword = lemma.trim().lowercase().canonical()
+        val keyLemma = if (language == "he") headword.filterNot {
+            it.code in 0x0591..0x05C7 && it.category == CharCategory.NON_SPACING_MARK
+        } else headword
+        return "$language|$keyLemma|${meaning.lowercase().canonical()}"
+    }
+}
 
 @Serializable
 data class Assessment(

@@ -152,7 +152,7 @@ public enum TeachingPolicy {
     }
     // Detectors often label Latin-script Serbian as Croatian or Bosnian. These share one
     // standard base, so they must not trigger a redirect away from correct Serbian.
-    private static let equivalentLanguageIDs: [String: Set<String>] = ["sr": ["hr", "bs", "sh", "cnr"]]
+    private static let equivalentLanguageIDs: [String: Set<String>] = ["sr": ["hr", "bs", "sh", "cnr"], "he": ["iw"]]
     public static func detectedLanguageMatches(language: LanguageModule, detectedLanguageID: String) -> Bool {
         let detected = detectedLanguageID.replacingOccurrences(of: "_", with: "-").lowercased()
         // NaturalLanguage reports Chinese script IDs (zh-Hans / zh-Hant).
