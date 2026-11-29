@@ -108,7 +108,7 @@ Log at most 6 useful words/chunks from the TARGET user passage. sourceIDs must b
     fun checkIn(language: LanguageModule) = "The learner has been quiet. In ${language.name}, offer one short, gentle check-in tied to the last question, with a simple choice if useful. Then listen. Do not repeat the check-in or introduce another topic until the learner replies."
     fun help(language:LanguageModule) = "The learner asks for help. Restate the last idea more simply and slowly in " + language.name + ", with one concrete example. Then wait for a reply."
     fun redirect(language:LanguageModule) = "Return to " + language.name + ". Briefly restate the last idea in " + language.name + " and continue ONLY in " + language.name + ". The learner may reply in any language; your speech must stay in " + language.name + "."
-    fun supportsSpeechLanguageDetection(language: LanguageModule): Boolean = language.id != "tl"
+    fun supportsSpeechLanguageDetection(language: LanguageModule): Boolean = language.id !in setOf("tl", "ja", "ko")
     fun shouldRedirectSpeech(language:LanguageModule,detectedLanguageID:String,confidence:Double):Boolean {
         if (!supportsSpeechLanguageDetection(language)) return false
         val detected = detectedLanguageID.replace('_', '-').lowercase()

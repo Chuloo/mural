@@ -355,11 +355,53 @@ object LanguageRegistry {
             "cabin" to ConversationTheme("cabin", "На выходные", "A change of scene", "mountain.2", "Local life", "Plan an imagined weekend in a Russian-speaking setting. Choose a city, coast or countryside together and discuss practical plans.", 2),
             "traditions" to ConversationTheme("traditions", "За столом", "Stay a little longer", "fork.knife", "Local life", "Talk over an imagined meal in a Russian-speaking setting. Compare individual customs without assuming one religion or tradition represents everyone.", 2))
     )
-    val all = listOf(norwegian, spanish, english, french, german, italian, portuguese, mandarin, thai, serbian, greek, tagalog, dutch, russian)
+    private val japanese = LanguageModule(
+        id = "ja",
+        name = "Japanese",
+        nativeName = "日本語",
+        variety = "Japan",
+        locale = "ja-JP",
+        usesPlatformWordSegmentation = true,
+        greeting = "こんにちは！",
+        greetingWord = "こんにちは",
+        speechGuidance = "Use clear, natural Standard Japanese based on contemporary Tokyo usage. Pay attention to vowel length, mora timing, pitch accent when it affects meaning, and distinctions such as し/ち/じ and つ. Accept valid regional accents and dialects without treating them as errors, and do not imitate a regional caricature.",
+        writingGuidance = "Write natural modern Japanese using an appropriate mix of kanji, hiragana and katakana. Use natural punctuation and do not add spaces between Japanese words. Match politeness to the conversation; use friendly, polite Japanese by default. Do not append romaji or translations to ordinary replies.",
+        lemmaGuidance = "Give vocabulary in natural Japanese dictionary form, with kanji and kana as normally written. Use dictionary forms for verbs; preserve useful particles or fixed expressions when they form the meaningful chunk. Keep the exact observed form and quote. Do not infer pronunciation accuracy from text alone.",
+        topicPlaceholder = "Food, travel, films, everyday life…",
+        lookupUnavailableReply = "今は確認できません。よければ、この話題について一般的なことを話しましょう。",
+        teachingFocus = listOf("Greetings, introductions, names, は/が/を and useful everyday chunks such as ください and したいです.", "Everyday questions, counters, numbers, polite requests and short present-time exchanges.", "Connected stories, past events, verb forms, particles and familiar situations.", "Reasons and opinions, comparisons, conditionals and natural linking phrases.", "Nuance, honorific and humble language, register, idioms and regional variation.", "Flexible advanced discussion with precise, natural Japanese and appropriate politeness."),
+        themeOverrides = mapOf("coffee" to ConversationTheme("coffee", "コーヒーでも？", "Something warm, please", "cup.and.saucer", "Everyday", "日本の街にあるカフェで待ち合わせる。飲み物を注文し、学習者の興味について自然に話す。", 0),
+            "groceries" to ConversationTheme("groceries", "買い物に行こう", "Find something good", "basket", "Everyday", "日本の市場やスーパーで食材を買う。数量、値段、丁寧な質問を練習し、地域の食文化の違いを尊重する。", 2),
+            "travel" to ConversationTheme("travel", "次はどこへ？", "A ticket to somewhere", "tram", "Everyday", "日本旅行の計画を立てる。交通、道順、切符について話し、現在の時刻表を作り上げない。", 1),
+            "cabin" to ConversationTheme("cabin", "週末のお出かけ", "A change of scene", "mountain.2", "Local life", "週末旅行を想像して、街、海辺、田舎から行き先を選び、予定や好きなことを話し合う。", 2),
+            "traditions" to ConversationTheme("traditions", "日々の習慣", "Small customs, big stories", "flag", "Local life", "日常の習慣や行事について日本語で話す。経験を比べながら、誰もが同じ習慣を持つと決めつけない。", 2))
+    )
+    private val korean = LanguageModule(
+        id = "ko",
+        name = "Korean",
+        nativeName = "한국어",
+        variety = "South Korea",
+        locale = "ko-KR",
+        usesPlatformWordSegmentation = true,
+        greeting = "안녕하세요!",
+        greetingWord = "안녕하세요",
+        speechGuidance = "Use clear, natural contemporary South Korean Korean, with standard Seoul usage as a default. Pay attention to 받침, sound changes, vowel distinctions, spacing and speech level. Accept valid regional accents, dialects and vocabulary without treating them as errors; do not imitate a regional caricature.",
+        writingGuidance = "Write natural modern Korean in Hangul, with standard spacing and punctuation. Use friendly polite 해요체 by default, adjusting speech level naturally to context. Do not append romanization or translations to ordinary replies.",
+        lemmaGuidance = "Give vocabulary in natural Korean dictionary form. Use the dictionary form for verbs and adjectives, usually ending in 다; preserve useful particles, endings or fixed expressions when they form the meaningful chunk. Keep the exact observed form and quote. Do not infer pronunciation accuracy from text alone.",
+        topicPlaceholder = "Food, travel, films, everyday life…",
+        lookupUnavailableReply = "지금은 확인하기 어려워요. 괜찮다면 이 주제에 대해 일반적인 이야기를 나눠 봐요.",
+        teachingFocus = listOf("Greetings, introductions, names, polite endings and useful everyday chunks such as 주세요 and 하고 싶어요.", "Everyday questions, particles, counters, numbers, food and short present-time exchanges.", "Connected stories, past events, verb endings, honorifics and familiar situations.", "Reasons and opinions, comparisons, conditionals and natural linking phrases.", "Nuance, speech levels, indirectness, idioms and regional variation.", "Flexible advanced discussion with precise, natural Korean and context-appropriate speech levels."),
+        themeOverrides = mapOf("coffee" to ConversationTheme("coffee", "커피 한잔할까요?", "Something warm, please", "cup.and.saucer", "Everyday", "한국의 동네 카페에서 만나 음료를 주문하고 학습자의 관심사에 대해 자연스럽게 이야기한다.", 0),
+            "groceries" to ConversationTheme("groceries", "장 보러 가요", "Find something good", "basket", "Everyday", "한국의 시장이나 마트에서 식재료를 산다. 수량, 가격, 공손한 질문을 연습하고 지역별 음식 표현을 존중한다.", 2),
+            "travel" to ConversationTheme("travel", "다음 목적지는?", "A ticket to somewhere", "tram", "Everyday", "한국 여행을 계획하며 교통, 길 찾기, 표 사기에 대해 이야기한다. 현재 시간표를 지어내지 않는다.", 1),
+            "cabin" to ConversationTheme("cabin", "주말 나들이", "A change of scene", "mountain.2", "Local life", "주말 여행을 상상해 도시, 바닷가, 시골 중 목적지를 함께 정하고 실용적인 계획과 좋아하는 활동을 이야기한다.", 2),
+            "traditions" to ConversationTheme("traditions", "일상의 문화", "Small customs, big stories", "flag", "Local life", "일상적인 풍습과 명절에 대해 한국어로 이야기한다. 서로의 경험을 비교하되 모두가 같은 관습을 가진다고 단정하지 않는다.", 2))
+    )
+    val all = listOf(norwegian, spanish, english, french, german, italian, portuguese, mandarin, thai, serbian, greek, tagalog, dutch, russian, japanese, korean)
     fun get(id: String) = all.firstOrNull { it.id == id }
 }
 
 object MeaningLanguages {
-    val all = listOf("English", "French", "German", "Spanish", "Norwegian", "Portuguese", "Italian", "Chinese (Simplified)", "Thai", "Polish", "Arabic", "Ukrainian", "Serbian (Latin)", "Greek", "Tagalog (Filipino)", "Dutch", "Russian")
-    fun greeting(language: String) = mapOf("English" to "Hi!", "French" to "Salut !", "German" to "Hallo!", "Spanish" to "¡Hola!", "Norwegian" to "Hei!", "Portuguese" to "Olá!", "Italian" to "Ciao!", "Chinese (Simplified)" to "你好！", "Chinese" to "你好！", "Thai" to "สวัสดี!", "Polish" to "Cześć!", "Arabic" to "مرحبًا!", "Ukrainian" to "Привіт!", "Serbian (Latin)" to "Zdravo!", "Greek" to "Γεια σου!", "Tagalog (Filipino)" to "Kumusta!", "Dutch" to "Hoi!", "Russian" to "Привет!")[language] ?: "Hi!"
+    val all = listOf("English", "French", "German", "Spanish", "Norwegian", "Portuguese", "Italian", "Chinese (Simplified)", "Thai", "Polish", "Arabic", "Ukrainian", "Serbian (Latin)", "Greek", "Tagalog (Filipino)", "Dutch", "Russian", "Japanese", "Korean")
+    fun greeting(language: String) = mapOf("English" to "Hi!", "French" to "Salut !", "German" to "Hallo!", "Spanish" to "¡Hola!", "Norwegian" to "Hei!", "Portuguese" to "Olá!", "Italian" to "Ciao!", "Chinese (Simplified)" to "你好！", "Chinese" to "你好！", "Thai" to "สวัสดี!", "Polish" to "Cześć!", "Arabic" to "مرحبًا!", "Ukrainian" to "Привіт!", "Serbian (Latin)" to "Zdravo!", "Greek" to "Γεια σου!", "Tagalog (Filipino)" to "Kumusta!", "Dutch" to "Hoi!", "Russian" to "Привет!", "Japanese" to "こんにちは！", "Korean" to "안녕하세요!")[language] ?: "Hi!"
 }

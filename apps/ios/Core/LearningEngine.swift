@@ -30,6 +30,33 @@ public struct LearnerState: Sendable {
 }
 
 public enum LearningEngine {
+    /// Attach a Live vocabulary proposal to the transcript that actually supports it.
+    @discardableResult
+    public static func saveLiveWord(lemma: String, meaning: String, form: String, quote: String, in session: inout SessionRecord) -> Bool {
+        guard let passage = session.passages.last(where: { $0.speaker == .user }),
+              !lemma.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !meaning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !form.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        let word = WordProposal(lemma: lemma, meaning: meaning, form: form, kind: .exposure, confidence: 0.8,
+                                sourceIDs: passage.fragments.map(\.id), quote: quote, language: session.languageID)
+        let index = session.assessments.firstIndex { $0.passageID == passage.id }
+        var evidence = index.map { session.assessments[$0] } ?? Assessment(
+            passageID: passage.id, revisionKey: passage.revisionKey, outcome: .uncertain,
+            suggestedLevel: 0, nextGoal: "", capability: "", words: [], context: session.themeID ?? "free"
+        )
+        if index == nil { evidence.vocabularyOnly = true }
+        if evidence.words.contains(where: { $0.key == word.key }) && evidence.revisionKey == passage.revisionKey { return true }
+        evidence.revisionKey = passage.revisionKey
+        evidence.words.removeAll { $0.key == word.key }
+        evidence.words.insert(word, at: 0)
+        evidence.words = Array(evidence.words.prefix(12))
+        guard let validated = validate(evidence, session: session), validated.words.contains(where: { $0.key == word.key }) else { return false }
+        if let index { session.assessments[index] = validated }
+        else { session.assessments.append(validated) }
+        return true
+    }
+
     public static func validate(_ proposal: Assessment, session: SessionRecord) -> Assessment? {
         guard LanguageRegistry.module(for: session.languageID) != nil,
               let passage = session.passages.first(where: { $0.id == proposal.passageID && $0.speaker == .user }),
@@ -77,15 +104,17 @@ public enum LearningEngine {
             for raw in session.assessments.sorted(by: { $0.createdAt < $1.createdAt }) {
                 guard !seen.contains(raw.passageID), let a = validate(raw, session: session) else { continue }
                 seen.insert(raw.passageID)
-                count += 1
-                if a.outcome == .breakdown { level = max(0, level - 1); successes = 0 }
-                else if a.outcome == .success {
-                    successes += 1
-                    if successes >= 2 { level = min(5, max(level, min(level + 1, a.suggestedLevel))); successes = 0 }
-                } else { successes = 0 }
-                if !a.nextGoal.isEmpty { nextGoal = a.nextGoal }
-                if a.outcome == .success && !a.capability.isEmpty {
-                    capabilityEvidence[a.capability, default: []].insert("\(calendar.startOfDay(for: a.createdAt))|\(a.context)")
+                if a.vocabularyOnly != true {
+                    count += 1
+                    if a.outcome == .breakdown { level = max(0, level - 1); successes = 0 }
+                    else if a.outcome == .success {
+                        successes += 1
+                        if successes >= 2 { level = min(5, max(level, min(level + 1, a.suggestedLevel))); successes = 0 }
+                    } else { successes = 0 }
+                    if !a.nextGoal.isEmpty { nextGoal = a.nextGoal }
+                    if a.outcome == .success && !a.capability.isEmpty {
+                        capabilityEvidence[a.capability, default: []].insert("\(calendar.startOfDay(for: a.createdAt))|\(a.context)")
+                    }
                 }
                 var seenWords = Set<String>()
                 for word in a.words where !hiddenWords.contains(word.key) && seenWords.insert(word.key).inserted {

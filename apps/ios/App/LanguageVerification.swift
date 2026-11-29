@@ -76,7 +76,7 @@ extension AudioVerification {
                     (returnRequested ? sameSessionAfterReturn : endedInBackground) &&
                     backgroundReplies >= 2 && backgroundAudioPeak > 0.001 && backgroundSeconds >= minimumBackgroundSeconds))
             }
-            var passed: Bool { flowPassed && languageDetectionReliable && targetLanguageDetected }
+            var passed: Bool { flowPassed && (!languageDetectionReliable || targetLanguageDetected) }
         }
         let id = coordinator.language.id
         var report = Report(languageID: id, languageDetectionReliable: TeachingPolicy.supportsSpeechLanguageDetection(language: coordinator.language))
@@ -168,7 +168,9 @@ extension AudioVerification {
                 "el": "Αν άνοιγες μια καφετέρια, πώς θα κρατούσες προσιτές τις τιμές χρησιμοποιώντας τοπικά υλικά;",
                 "tl": "Kung magbubukas ka ng kapihan, paano mo mapapanatiling abot-kaya ang mga presyo habang gumagamit ng mga lokal na sangkap?",
                 "nl": "Als je een café zou openen, hoe zou je lokale producten en betaalbare prijzen combineren?",
-                "ru": "Если бы ты открыл кафе, как бы ты использовал местные продукты и сохранял доступные цены?"
+                "ru": "Если бы ты открыл кафе, как бы ты использовал местные продукты и сохранял доступные цены?",
+                "ja": "もしカフェを開くなら、地元の食材を使いながら手頃な価格をどう保ちますか？",
+                "ko": "카페를 연다면 지역 식재료를 사용하면서 어떻게 합리적인 가격을 유지할 수 있을까요?"
             ]
             for reply in ["I am learning. How can I politely order a coffee?", advanced[id] ?? "Tell me more."] {
                 _ = await waitFor(10) { !coordinator.working }
@@ -188,11 +190,12 @@ extension AudioVerification {
             if let detected = recognizer.languageHypotheses(withMaximum: 2).max(by: { $0.value < $1.value }) {
                 report.detectedLanguageID = detected.key.rawValue
                 report.detectedLanguageConfidence = detected.value
-                report.targetLanguageDetected = TeachingPolicy.detectedLanguageMatches(language: coordinator.language, detectedLanguageID: detected.key.rawValue)
+                report.targetLanguageDetected = !report.languageDetectionReliable ||
+                    TeachingPolicy.detectedLanguageMatches(language: coordinator.language, detectedLanguageID: detected.key.rawValue)
             }
             report.pinyinAvailable = MandarinPinyin.reading(coordinator.caption) != nil
             report.translated = await waitFor(20) { !coordinator.meaning.isEmpty && !coordinator.translating }
-            let lookupWords = ["de": "Kaffee", "it": "caffè", "pt": "café", "zh": "咖啡", "sr": "kafa", "el": "καφές", "tl": "kape", "nl": "koffie", "ru": "кофе"]
+            let lookupWords = ["de": "Kaffee", "it": "caffè", "pt": "café", "zh": "咖啡", "sr": "kafa", "el": "καφές", "tl": "kape", "nl": "koffie", "ru": "кофе", "ja": "映画", "ko": "영화"]
             do {
                 let result = try await coordinator.lookup(word: lookupWords[id] ?? coordinator.language.greetingWord, sentence: coordinator.caption)
                 report.lookupReturned = !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

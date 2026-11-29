@@ -2,6 +2,39 @@ import XCTest
 @testable import MuralCore
 
 final class LearningTests: XCTestCase {
+    func testLiveVocabularyNeedsLearnerEvidenceAndPopulatesFlashcards() {
+        var session = SessionRecord(languageID: "zh")
+        session.append(Fragment(speaker: .assistant, text: "你喝茶吗？", startMS: 0, endMS: 100))
+        XCTAssertFalse(LearningEngine.saveLiveWord(lemma: "茶", meaning: "tea", form: "茶", quote: "你喝茶吗？", in: &session))
+        let reply = Fragment(speaker: .user, text: "我喝咖啡", startMS: 200, endMS: 300)
+        session.append(reply)
+        XCTAssertFalse(LearningEngine.saveLiveWord(lemma: "茶", meaning: "tea", form: "茶", quote: "我喝咖啡", in: &session))
+        for _ in 0..<2 {
+            XCTAssertTrue(LearningEngine.saveLiveWord(lemma: "咖啡", meaning: "coffee", form: "咖啡", quote: "我喝咖啡", in: &session))
+        }
+        session.append(Fragment(speaker: .user, text: "。", startMS: 320, endMS: 350))
+        let learner = LearningEngine.project([session], languageID: "zh")
+        XCTAssertEqual(learner.observationCount, 0)
+        XCTAssertEqual(FlashcardDeck(words: learner.words, languageID: "zh").words.map(\.lemma), ["咖啡"])
+        session.correctFragment(id: reply.id, text: "我喝茶")
+        XCTAssertTrue(LearningEngine.project([session], languageID: "zh").words.isEmpty)
+    }
+
+    func testLiveVocabularyFlashcardsRetainJapaneseAndKoreanScripts() {
+        for (languageID, transcript, lemma, form) in [
+            ("ja", "今日は映画を見ました。", "映画", "映画"),
+            ("ko", "오늘은 영화를 봤어요.", "영화", "영화를")
+        ] {
+            var session = SessionRecord(languageID: languageID)
+            session.append(Fragment(speaker: .user, text: transcript, startMS: 0, endMS: 3000))
+            XCTAssertTrue(LearningEngine.saveLiveWord(
+                lemma: lemma, meaning: "movie", form: form, quote: transcript, in: &session
+            ), languageID)
+            let learner = LearningEngine.project([session], languageID: languageID)
+            XCTAssertEqual(FlashcardDeck(words: learner.words, languageID: languageID).words.map(\.lemma), [lemma], languageID)
+        }
+    }
+
     func fixture(day: Double = 0, theme: String = "walk", supported: Bool = false, kind: EvidenceKind = .independent) -> SessionRecord {
         let date = Date(timeIntervalSince1970: 1_780_000_000 + day * 86400)
         var s = SessionRecord(themeID: theme)

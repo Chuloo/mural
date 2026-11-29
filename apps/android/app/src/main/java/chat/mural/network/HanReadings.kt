@@ -31,6 +31,8 @@ class IcuHanReader : HanReader {
 
     override fun languageWords(text: String, languageID: String): List<String>? = when (languageID) {
         "th" -> localeWords(text, ULocale("th_TH"))
+        "ja" -> localeWords(text, ULocale.JAPAN)
+        "ko" -> localeWords(text, ULocale.KOREA)
         else -> null
     }
 

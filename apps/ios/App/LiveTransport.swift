@@ -16,6 +16,8 @@ struct HostedConnectRequest {
     var onEvent: (([String: Any]) -> Void)?
     var onLevels: ((Double, Double) -> Void)?
     var onFailure: ((String) -> Void)?
+    var onMeaningText: ((String) -> Void)?
+    var onMeaningState: ((Bool, String?) -> Void)?
     var onHostedLease: ((HostedLease) -> Void)?
     private var factory: RTCPeerConnectionFactory?
     private var peer: RTCPeerConnection?
@@ -37,6 +39,8 @@ struct HostedConnectRequest {
             self.onEvent?(event)
         }
         transport.onLevels = { [weak self] input, output in self?.onLevels?(input, output) }
+        transport.onMeaningText = { [weak self] text in self?.onMeaningText?(text) }
+        transport.onMeaningState = { [weak self] loading, error in self?.onMeaningState?(loading, error) }
         transport.onFailure = { [weak self] message in
             guard let self, self.usingGemini else { return }
             self.onFailure?(message)
@@ -54,7 +58,8 @@ struct HostedConnectRequest {
     private var hostedClient: HostedClient?
     private var hostedCloseRequested = false
 
-    func connect(api: APIClient, instructions: String, history: [[String: Any]], hosted: HostedConnectRequest? = nil) async throws {
+    func connect(api: APIClient, instructions: String, history: [[String: Any]], hosted: HostedConnectRequest? = nil,
+                 meaningTargetCode: String? = nil) async throws {
         disconnect()
         closing = false
         hostedCloseRequested = false
@@ -63,7 +68,7 @@ struct HostedConnectRequest {
             guard let key = CredentialStore.read(.googleAIStudio) else { throw APIClient.APIError.missingKey }
             usingGemini = true; started = false
             do {
-                try await gemini.connect(key: key, instructions: instructions, history: history)
+                try await gemini.connect(key: key, instructions: instructions, history: history, meaningTargetCode: meaningTargetCode)
                 guard attempt == token else { gemini.disconnect(); usingGemini = false; throw CancellationError() }
                 return
             } catch {
@@ -167,6 +172,14 @@ struct HostedConnectRequest {
         if usingGemini { gemini.mute(muted); isMuted = muted; return }
         isMuted = muted; localTrack?.isEnabled = !muted
         _ = send(["type": muted ? "session.input_audio.mute" : "session.input_audio.unmute", "event_id": UUID().uuidString])
+    }
+    func setMeaningTarget(_ code: String?) {
+        guard usingGemini else { return }
+        gemini.setMeaningTarget(code)
+    }
+    func retryMeaningTranslation() {
+        guard usingGemini else { return }
+        gemini.retryMeaningTranslation()
     }
     func close() {
         if usingGemini { closing = true; isMuted = true; gemini.close(); return }

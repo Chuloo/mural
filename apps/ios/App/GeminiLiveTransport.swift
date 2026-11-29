@@ -1,8 +1,9 @@
 import Foundation
 import AVFoundation
+import MuralCore
 
-/// Direct Google AI Studio Live API transport. The Live API uses Gemini's native
-/// audio model, while Gemma remains the text teacher.
+/// Direct Google AI Studio Live API transport. Gemini 3.8 handles the conversation;
+/// Gemini Live Translate independently turns its spoken output into meaning subtitles.
 @MainActor final class GeminiLiveTransport: NSObject {
     private struct ControlMessage {
         let id: UUID
@@ -18,6 +19,8 @@ import AVFoundation
     var onEvent: (([String: Any]) -> Void)?
     var onLevels: ((Double, Double) -> Void)?
     var onFailure: ((String) -> Void)?
+    var onMeaningText: ((String) -> Void)?
+    var onMeaningState: ((Bool, String?) -> Void)?
 
     private var socket: URLSessionWebSocketTask?
     private var session: URLSession?
@@ -43,8 +46,14 @@ import AVFoundation
     private var reconnectTask: Task<Void, Never>?
     private var reconnectDeadline: Date?
     private var reconnectAttempts = 0
+    private var meaningTargetCode: String?
+    private var meaningTranslator: GeminiLiveTranslateTransport?
+    private var replayAudio: [Data] = []
+    private var replayAudioBytes = 0
+    private var outputTurnOpen = false
+    private let replayAudioLimit = 5 * 1_024 * 1_024
 
-    func connect(key: String, instructions: String, history: [[String: Any]]) async throws {
+    func connect(key: String, instructions: String, history: [[String: Any]], meaningTargetCode: String? = nil) async throws {
         disconnect()
         closing = false; muted = false; connectedAt = .now; pendingHistory = history; sessionStarted = false; usageReported = false
         apiKey = key; self.instructions = instructions
@@ -59,6 +68,7 @@ import AVFoundation
         ownsAudioActivation = true
 
         try await openSocket(resumptionHandle: nil)
+        setMeaningTarget(meaningTargetCode)
     }
 
     private func openSocket(resumptionHandle: String?) async throws {
@@ -84,7 +94,20 @@ import AVFoundation
                 "responseModalities": ["AUDIO"],
                 "speechConfig": ["voiceConfig": ["prebuiltVoiceConfig": ["voiceName": "Kore"]]]
             ],
-            "systemInstruction": ["parts": [["text": self.instructions]]],
+            "systemInstruction": ["parts": [["text": self.instructions + """
+
+            After a learner reply, call propose_vocabulary for up to three useful words or phrases the learner actually said in the language they are practising. Use the exact spoken form and a short verbatim quote containing it. Give the dictionary form and a concise meaning in the subtitle language. Skip items when unsure. Do this quietly while continuing the conversation.
+            """]]],
+            "tools": [["functionDeclarations": [[
+                "name": "propose_vocabulary",
+                "description": "Propose one flashcard from the learner's most recent spoken reply.",
+                "behavior": "NON_BLOCKING",
+                "parameters": [
+                    "type": "OBJECT",
+                    "properties": Dictionary(uniqueKeysWithValues: ["lemma", "meaning", "form", "quote"].map { ($0, ["type": "STRING"]) }),
+                    "required": ["lemma", "meaning", "form", "quote"]
+                ]
+            ]]]],
             "inputAudioTranscription": [:],
             "outputAudioTranscription": [:],
             "contextWindowCompression": ["slidingWindow": [String: Any]()],
@@ -132,6 +155,7 @@ import AVFoundation
         inFlightControlMessage = nil
         reconnectTask?.cancel(); reconnectTask = nil; reconnectDeadline = nil
         _ = sendJSONImmediately(["realtimeInput": ["audioStreamEnd": true]])
+        meaningTranslator?.endAudio()
         guard !usageReported else { return }
         usageReported = true
         let seconds = max(0, Date().timeIntervalSince(connectedAt))
@@ -140,6 +164,9 @@ import AVFoundation
     }
 
     func disconnect() {
+        meaningTranslator?.disconnect(); meaningTranslator = nil
+        meaningTargetCode = nil; replayAudio.removeAll(keepingCapacity: false); replayAudioBytes = 0; outputTurnOpen = false
+        onMeaningState?(false, nil)
         connectionGeneration &+= 1
         closing = true; muted = true
         socketReady = false
@@ -150,6 +177,52 @@ import AVFoundation
         stopAudio()
         apiKey = ""; instructions = ""; pendingHistory = []; pendingControlMessages = []; inFlightControlMessage = nil; sessionResumptionHandle = nil; activeResumptionHandle = nil
         onLevels?(0, 0)
+    }
+
+    func setMeaningTarget(_ code: String?) {
+        let target = code?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = target?.isEmpty == false ? target : nil
+        guard normalized != meaningTargetCode || (normalized != nil && meaningTranslator == nil) else { return }
+        meaningTargetCode = normalized
+        meaningTranslator?.disconnect(); meaningTranslator = nil
+        guard let normalized, !apiKey.isEmpty, !closing else {
+            onMeaningState?(false, nil)
+            return
+        }
+        startMeaningTranslation(targetCode: normalized)
+    }
+
+    func retryMeaningTranslation() {
+        guard let meaningTargetCode else { return }
+        meaningTranslator?.disconnect(); meaningTranslator = nil
+        startMeaningTranslation(targetCode: meaningTargetCode)
+    }
+
+    private func startMeaningTranslation(targetCode: String) {
+        let translator = GeminiLiveTranslateTransport()
+        meaningTranslator = translator
+        translator.onText = { [weak self, weak translator] text in
+            guard let self, let translator, self.meaningTranslator === translator else { return }
+            self.onMeaningText?(text)
+        }
+        translator.onState = { [weak self, weak translator] loading, error in
+            guard let self, let translator, self.meaningTranslator === translator else { return }
+            self.onMeaningState?(loading, error)
+        }
+        onMeaningState?(true, nil)
+        let key = apiKey
+        Task { [weak self, weak translator] in
+            guard let self, let translator else { return }
+            do {
+                try await translator.connect(key: key, targetLanguageCode: targetCode)
+                guard self.meaningTranslator === translator else { translator.disconnect(); return }
+                for chunk in self.replayAudio { translator.sendAudio(chunk) }
+            } catch {
+                guard self.meaningTranslator === translator else { return }
+                translator.disconnect()
+                self.onMeaningState?(false, error.localizedDescription)
+            }
+        }
     }
 
     private func startAudio() throws {
@@ -399,24 +472,59 @@ import AVFoundation
             onFailure?(String(message.prefix(240)))
             return
         }
+        if let toolCall = json["toolCall"] as? [String: Any],
+           let calls = toolCall["functionCalls"] as? [[String: Any]] {
+            let responses: [[String: Any]] = calls.compactMap { call in
+                guard let id = call["id"] as? String, let name = call["name"] as? String,
+                      name == "propose_vocabulary" else { return nil }
+                if let args = call["args"] as? [String: Any] {
+                    onEvent?(["type": "session.vocabulary.proposed", "args": args])
+                }
+                return ["id": id, "name": name, "scheduling": "SILENT", "response": ["received": true]]
+            }
+            if !responses.isEmpty { _ = sendJSONImmediately(["toolResponse": ["functionResponses": responses]]) }
+        }
         guard let content = json["serverContent"] as? [String: Any] else { return }
         if content["interrupted"] as? Bool == true {
             player?.stop()
             onLevels?(muted ? 0 : inputLevel, 0)
         }
+        let modelParts = (content["modelTurn"] as? [String: Any])?["parts"] as? [[String: Any]] ?? []
+        let hasOutputAudio = modelParts.contains { part in
+            guard let inline = part["inlineData"] as? [String: Any], let encoded = inline["data"] as? String else { return false }
+            return Data(base64Encoded: encoded)?.isEmpty == false
+        }
+        let outputText = (content["outputTranscription"] as? [String: Any])?["text"] as? String
+        if !outputTurnOpen && (hasOutputAudio || !(outputText?.isEmpty ?? true)) {
+            outputTurnOpen = true
+            replayAudio.removeAll(keepingCapacity: true); replayAudioBytes = 0
+            onEvent?(["type": "session.assistant_output.started"])
+        }
         let now = max(0, Int(Date().timeIntervalSince(connectedAt) * 1000))
         if let input = content["inputTranscription"] as? [String: Any], let text = input["text"] as? String, !text.isEmpty {
             onEvent?(["type": "session.input_transcript.delta", "event_id": UUID().uuidString, "delta": text, "start_ms": max(0, now - 1), "end_ms": now])
         }
-        if let output = content["outputTranscription"] as? [String: Any], let text = output["text"] as? String, !text.isEmpty {
+        if let text = outputText, !text.isEmpty {
             onEvent?(["type": "session.output_transcript.delta", "event_id": UUID().uuidString, "delta": text, "start_ms": max(0, now - 1), "end_ms": now])
         }
-        for part in (content["modelTurn"] as? [String: Any])?["parts"] as? [[String: Any]] ?? [] {
+        for part in modelParts {
             guard let inline = part["inlineData"] as? [String: Any], let encoded = inline["data"] as? String,
                   let data = Data(base64Encoded: encoded) else { continue }
+            rememberOutputAudio(data)
+            meaningTranslator?.sendAudio(data)
             playAudio(data)
         }
+        if content["turnComplete"] as? Bool == true, outputTurnOpen {
+            outputTurnOpen = false
+            onEvent?(["type": "session.assistant_output.completed"])
+        }
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    func receivePreviewMessage(_ message: [String: Any]) {
+        handle(message, generation: connectionGeneration)
+    }
+    #endif
 
     private func flushPendingControlMessages() {
         guard socketReady, inFlightControlMessage == nil, let message = pendingControlMessages.first else { return }
@@ -440,6 +548,13 @@ import AVFoundation
         onLevels?(muted ? 0 : inputLevel, 0.35)
     }
 
+    private func rememberOutputAudio(_ data: Data) {
+        replayAudio.append(data); replayAudioBytes += data.count
+        while replayAudioBytes > replayAudioLimit, !replayAudio.isEmpty {
+            replayAudioBytes -= replayAudio.removeFirst().count
+        }
+    }
+
     private static func timeInterval(from value: Any?) -> TimeInterval {
         if let number = value as? NSNumber { return max(0, number.doubleValue) }
         guard let raw = value as? String else { return 0 }
@@ -457,5 +572,188 @@ import AVFoundation
             for sample in samples { let value = Double(sample) / Double(Int16.max); total += value * value }
         }
         return sqrt(total / Double(max(1, data.count / 2)))
+    }
+}
+
+/// Sends only Gemini 3.8's rendered speech to the dedicated audio-to-audio
+/// translation model. Its generated audio is deliberately ignored; the
+/// outputAudioTranscription stream is the subtitle text shown by Mural.
+@MainActor final class GeminiLiveTranslateTransport {
+    static let modelName = "gemini-3.5-live-translate-preview"
+    private static let replayQueueLimit = 80
+
+    var onText: ((String) -> Void)?
+    var onState: ((Bool, String?) -> Void)?
+
+    private var socket: URLSessionWebSocketTask?
+    private var session: URLSession?
+    private var receiveTask: Task<Void, Never>?
+    private var drainTask: Task<Void, Never>?
+    private var connectionGeneration = 0
+    private var socketReady = false
+    private var closing = false
+    private var pendingAudio: [Data] = []
+    private var converter: AVAudioConverter?
+    private var sourceFormat: AVAudioFormat?
+    private var targetFormat: AVAudioFormat?
+
+    func connect(key: String, targetLanguageCode: String) async throws {
+        disconnect()
+        closing = false
+        guard let source = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24_000, channels: 1, interleaved: true),
+              let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true),
+              let converter = AVAudioConverter(from: source, to: target) else {
+            throw LiveTransport.TransportError.connection
+        }
+        sourceFormat = source; targetFormat = target; self.converter = converter
+        connectionGeneration &+= 1
+        let generation = connectionGeneration
+        guard var components = URLComponents(string: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent") else {
+            throw LiveTransport.TransportError.connection
+        }
+        components.queryItems = [URLQueryItem(name: "key", value: key)]
+        guard let url = components.url else { throw LiveTransport.TransportError.connection }
+        let urlSession = URLSession(configuration: .ephemeral)
+        session = urlSession
+        let socket = urlSession.webSocketTask(with: url)
+        self.socket = socket
+        socket.resume()
+        onState?(true, nil)
+        try await send(Self.setupMessage(targetLanguageCode: targetLanguageCode), socket: socket)
+        receiveTask = Task { [weak self] in await self?.receiveLoop(socket: socket, generation: generation) }
+    }
+
+    static func setupMessage(targetLanguageCode: String) -> [String: Any] {
+        let name = MeaningLanguages.all.first { MeaningLanguages.liveTranslationCode(for: $0) == targetLanguageCode } ?? targetLanguageCode
+        return ["setup": [
+            "model": "models/\(modelName)",
+            "systemInstruction": ["parts": [["text": "Translate the incoming spoken conversation into natural written \(name). Preserve its meaning, tone, and names." ]]],
+            "inputAudioTranscription": [:],
+            "outputAudioTranscription": [:],
+            "generationConfig": [
+                "responseModalities": ["AUDIO"],
+                "translationConfig": ["targetLanguageCode": targetLanguageCode, "echoTargetLanguage": true]
+            ]
+        ]]
+    }
+
+    func sendAudio(_ audio24k: Data) {
+        guard !closing, let converted = convert(audio24k), !converted.isEmpty else { return }
+        pendingAudio.append(converted)
+        if pendingAudio.count > Self.replayQueueLimit { pendingAudio.removeFirst(pendingAudio.count - Self.replayQueueLimit) }
+        drainAudioQueue()
+    }
+
+    func endAudio() {
+        guard !closing else { return }
+        Task { [weak self] in
+            guard let self, let socket = self.socket, self.socketReady else { return }
+            try? await self.send(["realtimeInput": ["audioStreamEnd": true]], socket: socket)
+        }
+    }
+
+    func disconnect() {
+        connectionGeneration &+= 1
+        closing = true; socketReady = false
+        receiveTask?.cancel(); receiveTask = nil
+        drainTask?.cancel(); drainTask = nil
+        socket?.cancel(with: .normalClosure, reason: nil); socket = nil
+        session?.invalidateAndCancel(); session = nil
+        pendingAudio.removeAll(keepingCapacity: false)
+        converter = nil; sourceFormat = nil; targetFormat = nil
+    }
+
+    private func convert(_ data: Data) -> Data? {
+        guard let converter, let sourceFormat, let targetFormat,
+              data.count.isMultiple(of: Int(sourceFormat.streamDescription.pointee.mBytesPerFrame)) else { return nil }
+        let frameCount = AVAudioFrameCount(data.count / Int(sourceFormat.streamDescription.pointee.mBytesPerFrame))
+        guard frameCount > 0,
+              let input = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: frameCount),
+              let inputMemory = input.audioBufferList.pointee.mBuffers.mData else { return nil }
+        data.copyBytes(to: inputMemory.assumingMemoryBound(to: UInt8.self), count: data.count)
+        input.frameLength = frameCount
+        let capacity = AVAudioFrameCount(ceil(Double(frameCount) * targetFormat.sampleRate / sourceFormat.sampleRate) + 64)
+        guard let output = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else { return nil }
+        var supplied = false
+        var conversionError: NSError?
+        converter.convert(to: output, error: &conversionError) { _, status in
+            guard !supplied else { status.pointee = .noDataNow; return nil }
+            supplied = true; status.pointee = .haveData; return input
+        }
+        guard conversionError == nil, output.frameLength > 0,
+              let outputMemory = output.audioBufferList.pointee.mBuffers.mData else { return nil }
+        return Data(bytes: outputMemory, count: Int(output.frameLength) * Int(targetFormat.streamDescription.pointee.mBytesPerFrame))
+    }
+
+    private func drainAudioQueue() {
+        guard socketReady, drainTask == nil, let socket else { return }
+        let generation = connectionGeneration
+        drainTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled, !self.pendingAudio.isEmpty,
+                  self.socket === socket, self.connectionGeneration == generation, !self.closing {
+                let audio = self.pendingAudio.removeFirst()
+                do {
+                    try await self.send(["realtimeInput": ["audio": [
+                        "mimeType": "audio/pcm;rate=16000", "data": audio.base64EncodedString()
+                    ]]], socket: socket)
+                } catch {
+                    self.fail("Gemini Live Translate lost its connection. Try meaning again.")
+                    break
+                }
+            }
+            self.drainTask = nil
+            if !self.pendingAudio.isEmpty { self.drainAudioQueue() }
+        }
+    }
+
+    private func send(_ object: [String: Any], socket: URLSessionWebSocketTask) async throws {
+        let data = try JSONSerialization.data(withJSONObject: object)
+        guard let text = String(data: data, encoding: .utf8) else { throw LiveTransport.TransportError.connection }
+        try await socket.send(.string(text))
+    }
+
+    private func receiveLoop(socket: URLSessionWebSocketTask, generation: Int) async {
+        while !Task.isCancelled, self.socket === socket, connectionGeneration == generation, !closing {
+            do {
+                let message = try await socket.receive()
+                guard self.socket === socket, connectionGeneration == generation, !closing else { return }
+                let data: Data
+                switch message {
+                case .string(let text): data = Data(text.utf8)
+                case .data(let received): data = received
+                @unknown default: continue
+                }
+                guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+                if json["setupComplete"] != nil {
+                    socketReady = true; onState?(false, nil); drainAudioQueue()
+                    continue
+                }
+                if let error = json["error"] as? [String: Any] {
+                    fail(String((error["message"] as? String ?? "Gemini Live Translate is unavailable.").prefix(240)))
+                    return
+                }
+                if let content = json["serverContent"] as? [String: Any],
+                   let output = content["outputTranscription"] as? [String: Any],
+                   let text = output["text"] as? String, !text.isEmpty {
+                    onText?(text)
+                }
+            } catch {
+                if self.socket === socket, connectionGeneration == generation, !closing {
+                    fail("Gemini Live Translate lost its connection. Try meaning again.")
+                }
+                return
+            }
+        }
+    }
+
+    private func fail(_ message: String) {
+        guard !closing else { return }
+        closing = true; socketReady = false
+        receiveTask?.cancel(); receiveTask = nil
+        drainTask?.cancel(); drainTask = nil
+        socket?.cancel(with: .goingAway, reason: nil); socket = nil
+        session?.invalidateAndCancel(); session = nil
+        onState?(false, message)
     }
 }

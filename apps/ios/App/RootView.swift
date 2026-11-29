@@ -88,6 +88,8 @@ struct RootView: View {
             coordinator.prepareTypedReplyPreview()
             coordinator.prepareConversationPolicyPreview()
             coordinator.prepareCaptionFollowingPreview()
+            if ProcessInfo.processInfo.arguments.contains("--preview-live-translation") { coordinator.prepareLiveTranslationPreview() }
+            if ProcessInfo.processInfo.arguments.contains("--preview-live-vocabulary") { coordinator.prepareLiveVocabularyPreview() }
             if ProcessInfo.processInfo.arguments.contains("--verify-network-recovery") {
                 coordinator.notice = await LiveTransport.verifyRecoveryLifecycle() ? "Network recovery lifecycle passed" : "Network recovery lifecycle failed"
                 return
