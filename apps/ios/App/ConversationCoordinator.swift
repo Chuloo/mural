@@ -4,6 +4,7 @@ import NaturalLanguage
 import AVFoundation
 import UIKit
 import MuralCore
+import OSLog
 
 @MainActor @Observable final class ConversationCoordinator {
     let store: LearningStore
@@ -17,6 +18,8 @@ import MuralCore
     private(set) var isMuted = false
     private let meanings: MeaningController
     private let finalAssessments: FinalAssessmentQueue
+    private let vocabularyLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Mural", category: "LiveVocabulary")
+
     private struct LiveWord {
         let lemma: String
         let meaning: String
@@ -561,8 +564,15 @@ import MuralCore
             else if session?.providerID == "gemini-live" { savePendingLiveWords() }
             else if state == .active { scheduleAssessment() }
         case "session.vocabulary.proposed":
-            guard state == .active, session?.providerID == "gemini-live", hasAIConsent,
-                  let args = event["args"] as? [String: Any], let word = LiveWord(args) else { return }
+            guard state == .active, session?.providerID == "gemini-live", hasAIConsent else {
+                vocabularyLog.notice("Vocabulary proposal skipped outside an active, consented Gemini session")
+                return
+            }
+            guard let args = event["args"] as? [String: Any], let word = LiveWord(args) else {
+                vocabularyLog.notice("Vocabulary proposal rejected because its fields are invalid")
+                return
+            }
+            vocabularyLog.notice("Vocabulary proposal queued for transcript matching")
             pendingLiveWords = Array((pendingLiveWords + [word]).suffix(12))
             savePendingLiveWords()
         case "session.assistant_output.started":
@@ -750,20 +760,31 @@ import MuralCore
     #endif
     #if DEBUG && targetEnvironment(simulator)
     func prepareLiveVocabularyPreview() {
-        store.selectLanguage("zh")
+        let arguments = ProcessInfo.processInfo.arguments
+        let sample: (language: String, lemma: String, meaning: String, form: String, quote: String, transcript: String)
+        if arguments.contains("--preview-vocabulary-ja") {
+            sample = ("ja", "お茶", "tea", "お茶", "昨日はお茶を飲みました", "昨日お茶を飲みました。")
+        } else if arguments.contains("--preview-vocabulary-ko") {
+            sample = ("ko", "영화", "movie", "영화를", "오늘 영화를 봤어요", "오늘은 영화를 봤어요.")
+        } else {
+            sample = ("zh", "咖啡", "coffee", "咖啡", "我喝咖啡", "我喝咖啡。")
+        }
+        store.selectLanguage(sample.language)
         store.updatePreferences { $0.hasOnboarded = true; $0.aiConsentVersion = AIProcessingConsent.version }
-        session = SessionRecord(languageID: "zh")
+        session = SessionRecord(languageID: sample.language)
         session?.providerID = "gemini-live"
         state = .active
-        let voice = GeminiLiveTransport()
-        voice.onEvent = { [weak self] in self?.handle($0) }
-        voice.receivePreviewMessage(["toolCall": ["functionCalls": [
+        let toolCall: [String: Any] = ["toolCall": ["functionCalls": [
             ["id": "1", "name": "propose_vocabulary",
-             "args": ["lemma": "咖啡", "meaning": "coffee", "form": "咖啡", "quote": "我喝咖啡"]],
+             "args": ["lemma": sample.lemma, "meaning": sample.meaning, "form": sample.form, "quote": sample.quote]],
             ["id": "2", "name": "propose_vocabulary",
-             "args": ["lemma": "茶", "meaning": "tea", "form": "茶", "quote": "我喝茶"]]
-        ]]])
-        voice.receivePreviewMessage(["serverContent": ["inputTranscription": ["text": "我喝咖啡。"]]])
+             "args": ["lemma": "猫", "meaning": "cat", "form": "猫", "quote": "猫"]]
+        ]]]
+        let input: [String: Any] = ["serverContent": ["inputTranscription": ["text": sample.transcript]]]
+        guard let toolData = try? JSONSerialization.data(withJSONObject: toolCall),
+              let inputData = try? JSONSerialization.data(withJSONObject: input) else { return }
+        transport.receiveGeminiPreviewFrame(.string(String(decoding: toolData, as: UTF8.self)))
+        transport.receiveGeminiPreviewFrame(.data(inputData))
     }
 
     func prepareLiveTranslationPreview() {
@@ -886,13 +907,19 @@ import MuralCore
         guard hasAIConsent, var current = session, !pendingLiveWords.isEmpty else { return }
         var changed = false
         pendingLiveWords = pendingLiveWords.filter { word in
-            guard Date().timeIntervalSince(word.receivedAt) <= 8 else { return false }
+            guard Date().timeIntervalSince(word.receivedAt) <= 8 else {
+                vocabularyLog.notice("Vocabulary proposal expired without matching the learner transcript")
+                return false
+            }
             let accepted = LearningEngine.saveLiveWord(lemma: word.lemma, meaning: word.meaning, form: word.form,
                                                        quote: word.quote, in: &current)
             changed = changed || accepted
             return !accepted
         }
-        if changed { session = current; save() }
+        if changed {
+            session = current; save()
+            vocabularyLog.notice("Transcript-supported Gemini Live vocabulary saved")
+        }
     }
 
     private func scheduleAssessment() {

@@ -35,6 +35,30 @@ final class LearningTests: XCTestCase {
         }
     }
 
+    func testLiveVocabularyUsesTranscriptEvidenceWhenModelQuoteDiffers() {
+        for (languageID, fragments, lemma, form, quote) in [
+            ("ja", ["昨日お", "茶を飲みました。"], "お茶", "お茶", "昨日はお茶を飲みました"),
+            ("ko", ["오늘은 영", "화를 봤어요."], "영화", "영화를", "오늘 영화를 봤어요")
+        ] {
+            var session = SessionRecord(languageID: languageID)
+            for (index, text) in fragments.enumerated() {
+                session.append(Fragment(speaker: .user, text: text, startMS: index * 100, endMS: index * 100 + 100))
+            }
+            XCTAssertTrue(LearningEngine.saveLiveWord(lemma: lemma, meaning: "meaning", form: form, quote: quote, in: &session))
+            XCTAssertEqual(session.assessments.first?.words.first?.quote, form)
+            XCTAssertEqual(LearningEngine.project([session], languageID: languageID).words.map(\.lemma), [lemma])
+        }
+
+        var session = SessionRecord(languageID: "ko")
+        session.append(Fragment(speaker: .user, text: "오늘 영화를 봤어요.", startMS: 0, endMS: 100))
+        XCTAssertFalse(LearningEngine.saveLiveWord(
+            lemma: "영", meaning: "zero", form: "영", quote: "영이라고 했어요", in: &session
+        ))
+        XCTAssertFalse(LearningEngine.saveLiveWord(
+            lemma: "책", meaning: "book", form: "책", quote: "책을 읽었어요", in: &session
+        ))
+    }
+
     func fixture(day: Double = 0, theme: String = "walk", supported: Bool = false, kind: EvidenceKind = .independent) -> SessionRecord {
         let date = Date(timeIntervalSince1970: 1_780_000_000 + day * 86400)
         var s = SessionRecord(themeID: theme)

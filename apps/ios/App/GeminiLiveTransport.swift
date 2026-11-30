@@ -1,10 +1,13 @@
 import Foundation
 import AVFoundation
 import MuralCore
+import OSLog
 
 /// Direct Google AI Studio Live API transport. Gemini 3.8 handles the conversation;
 /// Gemini Live Translate independently turns its spoken output into meaning subtitles.
 @MainActor final class GeminiLiveTransport: NSObject {
+    private let vocabularyLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Mural", category: "LiveVocabulary")
+
     private struct ControlMessage {
         let id: UUID
         let payload: [String: Any]
@@ -96,7 +99,7 @@ import MuralCore
             ],
             "systemInstruction": ["parts": [["text": self.instructions + """
 
-            After a learner reply, call propose_vocabulary for up to three useful words or phrases the learner actually said in the language they are practising. Use the exact spoken form and a short verbatim quote containing it. Give the dictionary form and a concise meaning in the subtitle language. Skip items when unsure. Do this quietly while continuing the conversation.
+            If the learner just spoke in the practice language and used a useful word or phrase, call propose_vocabulary once before your spoken reply. Use the exact spoken form and a short quote from the learner containing it. Give the dictionary form and a concise meaning in the subtitle language. Never read the flashcard aloud. Then continue the conversation.
             """]]],
             "tools": [["functionDeclarations": [[
                 "name": "propose_vocabulary",
@@ -359,13 +362,7 @@ import MuralCore
             do {
                 let message = try await socket.receive()
                 guard self.socket === socket, self.connectionGeneration == generation else { return }
-                switch message {
-                case .string(let text):
-                    if let data = text.data(using: .utf8), let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { handle(json, generation: generation) }
-                case .data(let data):
-                    if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { handle(json, generation: generation) }
-                @unknown default: break
-                }
+                receiveFrame(message, generation: generation)
             } catch {
                 if self.socket === socket, self.connectionGeneration == generation, !closing {
                     connectionEnded(generation: generation, socket: socket)
@@ -373,6 +370,17 @@ import MuralCore
                 return
             }
         }
+    }
+
+    private func receiveFrame(_ frame: URLSessionWebSocketTask.Message, generation: Int) {
+        let data: Data
+        switch frame {
+        case .string(let text): data = Data(text.utf8)
+        case .data(let bytes): data = bytes
+        @unknown default: return
+        }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        handle(json, generation: generation)
     }
 
     private func connectionEnded(generation: Int, socket expectedSocket: URLSessionWebSocketTask? = nil) {
@@ -475,10 +483,16 @@ import MuralCore
         if let toolCall = json["toolCall"] as? [String: Any],
            let calls = toolCall["functionCalls"] as? [[String: Any]] {
             let responses: [[String: Any]] = calls.compactMap { call in
-                guard let id = call["id"] as? String, let name = call["name"] as? String,
-                      name == "propose_vocabulary" else { return nil }
+                guard let name = call["name"] as? String, name == "propose_vocabulary" else { return nil }
+                guard let id = call["id"] as? String, !id.isEmpty else {
+                    vocabularyLog.notice("Vocabulary tool call has no response ID")
+                    return nil
+                }
+                vocabularyLog.notice("Received Gemini Live vocabulary tool call")
                 if let args = call["args"] as? [String: Any] {
                     onEvent?(["type": "session.vocabulary.proposed", "args": args])
+                } else {
+                    vocabularyLog.notice("Vocabulary tool call has no argument object")
                 }
                 return ["id": id, "name": name, "scheduling": "SILENT", "response": ["received": true]]
             }
@@ -521,8 +535,8 @@ import MuralCore
     }
 
     #if DEBUG && targetEnvironment(simulator)
-    func receivePreviewMessage(_ message: [String: Any]) {
-        handle(message, generation: connectionGeneration)
+    func receivePreviewFrame(_ frame: URLSessionWebSocketTask.Message) {
+        receiveFrame(frame, generation: connectionGeneration)
     }
     #endif
 

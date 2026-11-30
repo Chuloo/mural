@@ -33,13 +33,28 @@ public enum LearningEngine {
     /// Attach a Live vocabulary proposal to the transcript that actually supports it.
     @discardableResult
     public static func saveLiveWord(lemma: String, meaning: String, form: String, quote: String, in session: inout SessionRecord) -> Bool {
+        let lemma = lemma.trimmingCharacters(in: .whitespacesAndNewlines)
+        let meaning = meaning.trimmingCharacters(in: .whitespacesAndNewlines)
+        let form = form.trimmingCharacters(in: .whitespacesAndNewlines)
+        let quote = quote.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let passage = session.passages.last(where: { $0.speaker == .user }),
-              !lemma.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !meaning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !form.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+              !lemma.isEmpty, !meaning.isEmpty, !form.isEmpty, !quote.isEmpty,
+              quote.localizedCaseInsensitiveContains(form) else { return false }
+        let transcript = passage.text
+        let evidenceQuote: String
+        if let range = transcript.range(of: quote, options: .caseInsensitive) {
+            evidenceQuote = String(transcript[range])
+        } else {
+            // Gemini hears the audio separately from transcription. Its quote can differ in
+            // punctuation or surrounding words even when the spoken form matches the transcript.
+            let escapedForm = NSRegularExpression.escapedPattern(for: form)
+            let usesUnspacedScript = session.languageID == "ja" || session.languageID == "zh" || session.languageID == "th"
+            let pattern = usesUnspacedScript ? escapedForm : "(?<![\\p{L}\\p{M}\\p{N}])\(escapedForm)(?![\\p{L}\\p{M}\\p{N}])"
+            guard let range = transcript.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return false }
+            evidenceQuote = String(transcript[range])
+        }
         let word = WordProposal(lemma: lemma, meaning: meaning, form: form, kind: .exposure, confidence: 0.8,
-                                sourceIDs: passage.fragments.map(\.id), quote: quote, language: session.languageID)
+                                sourceIDs: passage.fragments.map(\.id), quote: evidenceQuote, language: session.languageID)
         let index = session.assessments.firstIndex { $0.passageID == passage.id }
         var evidence = index.map { session.assessments[$0] } ?? Assessment(
             passageID: passage.id, revisionKey: passage.revisionKey, outcome: .uncertain,

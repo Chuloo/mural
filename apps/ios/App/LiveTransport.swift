@@ -47,6 +47,12 @@ struct HostedConnectRequest {
         }
         return transport
     }()
+    #if DEBUG && targetEnvironment(simulator)
+    func receiveGeminiPreviewFrame(_ frame: URLSessionWebSocketTask.Message) {
+        gemini.receivePreviewFrame(frame)
+    }
+    #endif
+
     private lazy var networkRecovery = makeNetworkRecovery()
     private func makeNetworkRecovery(timeout: Duration = .seconds(8)) -> VoiceConnectionRecovery {
         VoiceConnectionRecovery(timeout: timeout) { [weak self] in
