@@ -115,6 +115,7 @@ public struct Assessment: Codable, Identifiable, Sendable {
     public var createdAt: Date
     public var context: String
     public var textAssemblyVersion: Int?
+    public var vocabularyOnly: Bool?
     public init(passageID: String, revisionKey: String, outcome: Outcome, suggestedLevel: Int, nextGoal: String, capability: String, words: [WordProposal], createdAt: Date = .now, context: String = "free") {
         self.passageID = passageID; self.revisionKey = revisionKey; self.outcome = outcome
         self.suggestedLevel = suggestedLevel; self.nextGoal = nextGoal; self.capability = capability
@@ -139,9 +140,12 @@ public struct TopicBrief: Codable, Identifiable, Sendable {
     public var query: String
     public var text: String
     public var sources: [SourceLink]
+    public var searchEntryPointHTML: String?
     public var retrievedAt = Date()
     public var isFresh: Bool { Date().timeIntervalSince(retrievedAt) < 6 * 3600 }
-    public init(languageID: String, query: String, text: String, sources: [SourceLink]) { self.languageID = languageID; self.query = query; self.text = text; self.sources = sources }
+    public init(languageID: String, query: String, text: String, sources: [SourceLink], searchEntryPointHTML: String? = nil) {
+        self.languageID = languageID; self.query = query; self.text = text; self.sources = sources; self.searchEntryPointHTML = searchEntryPointHTML
+    }
 }
 
 public struct SessionRecord: Codable, Identifiable, Sendable {
@@ -177,7 +181,15 @@ public struct SessionRecord: Codable, Identifiable, Sendable {
     }
     public mutating func invalidateChangedAssessments() {
         let current = Dictionary(uniqueKeysWithValues: passages.map { ($0.id, $0.revisionKey) })
-        assessments.removeAll { current[$0.passageID] != $0.revisionKey }
+        assessments = assessments.compactMap { assessment in
+            guard let revision = current[assessment.passageID] else { return nil }
+            if revision == assessment.revisionKey { return assessment }
+            guard assessment.vocabularyOnly == true else { return nil }
+            var updated = assessment
+            updated.revisionKey = revision
+            guard let validated = LearningEngine.validate(updated, session: self), !validated.words.isEmpty else { return nil }
+            return validated
+        }
     }
     public mutating func correctFragment(id: String, text: String) {
         guard let index = fragments.firstIndex(where: { $0.id == id }) else { return }

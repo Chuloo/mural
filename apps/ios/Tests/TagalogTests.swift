@@ -91,7 +91,7 @@ final class TagalogTests: XCTestCase {
     }
 
     func testDetectorPolicyStillProtectsEveryPreviouslySupportedTarget() {
-        for module in LanguageRegistry.all where module.id != "tl" {
+        for module in LanguageRegistry.all where !["tl", "ja", "ko"].contains(module.id) {
             XCTAssertTrue(TeachingPolicy.supportsSpeechLanguageDetection(language: module))
             let wrong = module.id == "en" ? "es" : "en"
             XCTAssertTrue(TeachingPolicy.shouldRedirectSpeech(language: module, detectedLanguageID: wrong, confidence: 0.99), module.id)

@@ -704,7 +704,9 @@ integration('new language locales create and settle voice while aliases cannot r
   for (const [locale, target, aliases] of [
     ['sr-Latn-RS', 'Standard Serbian', ['sr', 'sr-RS', 'sr-Cyrl-RS']],
     ['el-GR', 'Modern Standard Greek', ['el', 'gr-GR', 'el_GR']],
-    ['tl-PH', 'Tagalog', ['tl', 'fil', 'fil-PH', 'tgl-PH', 'tl_PH']]
+    ['tl-PH', 'Tagalog', ['tl', 'fil', 'fil-PH', 'tgl-PH', 'tl_PH']],
+    ['ja-JP', 'Standard Japanese', ['ja', 'ja_JP']],
+    ['ko-KR', 'Standard South Korean Korean', ['ko', 'ko_KR', 'ko-KP']]
   ] as const) for (const minuteAllowance of [undefined, 90_000]) {
     const f = await fixture(2_000_000_000n, minuteAllowance);
     try {

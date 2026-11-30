@@ -4,6 +4,7 @@ import NaturalLanguage
 import AVFoundation
 import UIKit
 import MuralCore
+import OSLog
 
 @MainActor @Observable final class ConversationCoordinator {
     let store: LearningStore
@@ -17,10 +18,40 @@ import MuralCore
     private(set) var isMuted = false
     private let meanings: MeaningController
     private let finalAssessments: FinalAssessmentQueue
-    var meaning: String { meanings.text }
-    var translating: Bool { meanings.isLoading }
-    var meaningError: String? { meanings.error }
-    var canRetryMeaning: Bool { meanings.canRetry }
+    private let vocabularyLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Mural", category: "LiveVocabulary")
+
+    private struct LiveWord {
+        let lemma: String
+        let meaning: String
+        let form: String
+        let quote: String
+        let receivedAt = Date()
+
+        init?(_ args: [String: Any]) {
+            guard let lemma = args["lemma"] as? String, lemma.count < 100,
+                  let meaning = args["meaning"] as? String, meaning.count < 180,
+                  let form = args["form"] as? String, form.count < 180,
+                  let quote = args["quote"] as? String, quote.count < 300 else { return nil }
+            self.lemma = lemma; self.meaning = meaning; self.form = form; self.quote = quote
+        }
+    }
+    private var pendingLiveWords: [LiveWord] = []
+    private var liveMeaningText = ""
+    private var liveMeaningLoading = false
+    private var liveMeaningError: String?
+    private var liveMeaningCanRetry = true
+    private var usesGeminiLiveMeaning: Bool {
+        session != nil && conversationProvider == .personalKey && api.provider == .googleAIStudio
+    }
+    private var liveMeaningTargetCode: String? {
+        guard conversationProvider == .personalKey, api.provider == .googleAIStudio,
+              store.preferences.meaningVisible else { return nil }
+        return MeaningLanguages.liveTranslationCode(for: store.preferences.meaningLanguage)
+    }
+    var meaning: String { usesGeminiLiveMeaning ? liveMeaningText : meanings.text }
+    var translating: Bool { usesGeminiLiveMeaning ? liveMeaningLoading : meanings.isLoading }
+    var meaningError: String? { usesGeminiLiveMeaning ? liveMeaningError : meanings.error }
+    var canRetryMeaning: Bool { usesGeminiLiveMeaning ? isRunning && liveMeaningCanRetry : meanings.canRetry }
     private(set) var working = false
     var error: String?
     var typedReplyError: String?
@@ -95,11 +126,11 @@ import MuralCore
             conversationProvider = ProcessInfo.processInfo.arguments.contains("--preview-key") ? .personalKey : .hosted
         } else {
             conversationProvider = savedProvider.flatMap(ConversationProvider.init(rawValue:))
-                ?? (CredentialStore.hasKey ? .personalKey : .hosted)
+                ?? (CredentialStore.hasKey(for: AIProviderSelection.current) ? .personalKey : .hosted)
         }
         #else
         conversationProvider = savedProvider.flatMap(ConversationProvider.init(rawValue:))
-            ?? (CredentialStore.hasKey ? .personalKey : .hosted)
+            ?? (CredentialStore.hasKey(for: AIProviderSelection.current) ? .personalKey : .hosted)
         #endif
         let api = APIClient(); self.api = api
         api.canProcessAI = { store.preferences.aiConsentVersion == AIProcessingConsent.version || AudioVerification.requested }
@@ -131,6 +162,13 @@ import MuralCore
         }
         store.onSessionInvalidation = { [weak self] id in self?.finalAssessments.cancel(id) }
         transport.onEvent = { [weak self] in self?.handle($0) }
+        transport.onMeaningText = { [weak self] text in self?.receiveLiveMeaning(text) }
+        transport.onMeaningState = { [weak self] loading, error in
+            guard let self else { return }
+            self.liveMeaningLoading = loading
+            self.liveMeaningError = error
+            self.liveMeaningCanRetry = error != nil || !loading
+        }
         transport.onLevels = { [weak self] input, output in
             guard let self else { return }
             self.inputLevel = input; self.outputLevel = output
@@ -150,6 +188,7 @@ import MuralCore
         })
     }
     var isRunning: Bool { state == .active || state == .connecting || state == .closing }
+    var aiProvider: AIProvider { api.provider }
     var language: LanguageModule { store.language }
     var assistantPassage: Passage? { session?.passages.last(where: { $0.speaker == .assistant }) }
     var userPassage: Passage? { session?.passages.last(where: { $0.speaker == .user }) }
@@ -176,9 +215,10 @@ import MuralCore
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--preview") { showSettings = true; return }
         #endif
-        guard conversationProvider != .personalKey || CredentialStore.hasKey else { requestAdvancedFocus = true; showSettings = true; return }
+        guard conversationProvider != .personalKey || CredentialStore.hasKey(for: api.provider) else { requestAdvancedFocus = true; showSettings = true; return }
         releaseBackgroundWork()
-        cancelReset(); meanings.reset()
+        cancelReset(); meanings.reset(); pendingLiveWords.removeAll()
+        liveMeaningText = ""; liveMeaningLoading = false; liveMeaningError = nil; liveMeaningCanRetry = true
         error = nil; hostedAccessFailure = nil; notice = nil; lastAssessmentKey = ""
         lastLanguageCheck = ""; pendingCommands = [:]
         state = .connecting; isMuted = false
@@ -224,7 +264,8 @@ import MuralCore
                 }
                 guard self.session?.id == generation, self.state == .connecting else { return }
                 checkingHostedAccess = false
-                try await self.transport.connect(api: self.api, instructions: instructions, history: history, hosted: hosted)
+                try await self.transport.connect(api: self.api, instructions: instructions, history: history, hosted: hosted,
+                                                 meaningTargetCode: self.liveMeaningTargetCode)
                 self.continuationSession = nil; self.continuationOwner = nil; self.continuationReady = false
                 UserDefaults.standard.removeObject(forKey: self.continuationKey)
             }
@@ -322,11 +363,23 @@ import MuralCore
         inputLevel = 0; outputLevel = 0; state = .idle; isMuted = false
         store.selectLanguage(id)
     }
+    func selectAIProvider(_ provider: AIProvider) {
+        guard !isRunning, api.provider != provider else { return }
+        withdrawAIConsent()
+        api.setProvider(provider)
+        AIProviderSelection.save(provider)
+        clearPersonalKeyFailure()
+        error = nil
+    }
     func selectMeaningLanguage(_ value: String) {
         guard MeaningLanguages.all.contains(value) else { return }
         meanings.reset()
         store.updatePreferences { $0.meaningLanguage = value }
-        scheduleTranslation()
+        liveMeaningText = ""; liveMeaningError = nil; liveMeaningCanRetry = true
+        if usesGeminiLiveMeaning {
+            liveMeaningLoading = isRunning && store.preferences.meaningVisible
+            if isRunning { transport.setMeaningTarget(liveMeaningTargetCode) }
+        } else { scheduleTranslation() }
     }
     func chooseTheme(_ theme: ConversationTheme?) {
         if !isRunning, session != nil { resetConversation() }
@@ -352,7 +405,15 @@ import MuralCore
     }
     func toggleMeaning() {
         store.updatePreferences { $0.meaningVisible.toggle() }
-        if store.preferences.meaningVisible { scheduleTranslation() }
+        if usesGeminiLiveMeaning {
+            if store.preferences.meaningVisible {
+                liveMeaningText = ""; liveMeaningError = nil; liveMeaningLoading = isRunning; liveMeaningCanRetry = true
+                if isRunning { transport.setMeaningTarget(liveMeaningTargetCode) }
+            } else {
+                if isRunning { transport.setMeaningTarget(nil) }
+                liveMeaningText = ""; liveMeaningLoading = false; liveMeaningError = nil; liveMeaningCanRetry = false
+            }
+        } else if store.preferences.meaningVisible { scheduleTranslation() }
         else { meanings.reset() }
     }
     func help() {
@@ -403,6 +464,9 @@ import MuralCore
         closeTask?.cancel(); durationTask?.cancel(); connectionTask?.cancel()
         assessmentTask?.cancel(); saveTask?.cancel(); saveTask = nil
         delegationTasks.values.forEach { $0.cancel() }; delegationTasks.removeAll()
+        if session?.providerID == "gemini-live", let startedAt = session?.startedAt {
+            session?.voiceSeconds = max(0, Date().timeIntervalSince(startedAt))
+        }
         let reachedBoundary = ConversationContinuation.reachedFreeBoundary(
             hasFreeFunding: freeBoundaryOwner != nil && api.hostedLease?.funding == .minutes,
             endReason: session?.endReason, deadlineReached: api.hostedLease.map { Date() >= $0.deadline } ?? false)
@@ -412,7 +476,7 @@ import MuralCore
         session?.endedAt = .now; session?.usageFinal = final
         save(); state = .ended
         if hasAIConsent {
-            if let session { finalAssessments.submit(session) }
+            if let session, session.providerID != "gemini-live" { finalAssessments.submit(session) }
             scheduleTranslation()
         }
         api.endVoiceCredential()
@@ -471,8 +535,10 @@ import MuralCore
         guard let type = event["type"] as? String, session != nil else { return }
         switch type {
         case "mural.session.created":
-            session?.providerID = (event["session"] as? [String: Any])?["id"] as? String
-            session?.voiceSeconds = 15; save()
+            let providerID = (event["session"] as? [String: Any])?["id"] as? String
+            session?.providerID = providerID
+            if providerID != "gemini-live" { session?.voiceSeconds = 15 }
+            save()
         case "session.started":
             guard state == .connecting else { return }
             state = .active; activity = ConversationActivity(now: activityNow); conversationPace = ConversationPace(); inactivitySeconds = nil
@@ -495,7 +561,29 @@ import MuralCore
                 else { activity.assistantActive(now: activityNow) }
             }
             if speaker == .assistant { scheduleTranslation(); if state == .active { checkLanguage() } }
+            else if session?.providerID == "gemini-live" { savePendingLiveWords() }
             else if state == .active { scheduleAssessment() }
+        case "session.vocabulary.proposed":
+            guard state == .active, session?.providerID == "gemini-live", hasAIConsent else {
+                vocabularyLog.notice("Vocabulary proposal skipped outside an active, consented Gemini session")
+                return
+            }
+            guard let args = event["args"] as? [String: Any], let word = LiveWord(args) else {
+                vocabularyLog.notice("Vocabulary proposal rejected because its fields are invalid")
+                return
+            }
+            vocabularyLog.notice("Vocabulary proposal queued for transcript matching")
+            pendingLiveWords = Array((pendingLiveWords + [word]).suffix(12))
+            savePendingLiveWords()
+        case "session.assistant_output.started":
+            if usesGeminiLiveMeaning && store.preferences.meaningVisible {
+                liveMeaningText = ""; liveMeaningError = nil; liveMeaningLoading = true; liveMeaningCanRetry = true
+            }
+        case "session.assistant_output.completed":
+            if usesGeminiLiveMeaning {
+                liveMeaningLoading = false
+                if let passage = assistantPassage { cacheLiveMeaning(for: passage) }
+            }
         case "session.delegation.created":
             guard state == .active, let d = event["delegation"] as? [String: Any], d["target"] as? String == "client", let id = d["id"] as? String else { return }
             delegate(id: id)
@@ -551,10 +639,41 @@ import MuralCore
     }
     private func scheduleTranslation() {
         guard store.preferences.meaningVisible, let session, let passage = assistantPassage else { return }
+        if usesGeminiLiveMeaning {
+            cacheLiveMeaning(for: passage)
+            return
+        }
         let request = MeaningRequest(sessionID: session.id, passage: passage, learningLanguageID: session.languageID, meaningLanguage: store.preferences.meaningLanguage)
         meanings.update(request, cached: session.translations[request.cacheKey], conversationEnded: state == .ended)
     }
-    func retryMeaning() { scheduleTranslation(); meanings.retry() }
+    func retryMeaning() {
+        if usesGeminiLiveMeaning {
+            guard state == .active, store.preferences.meaningVisible else { return }
+            liveMeaningText = ""; liveMeaningError = nil; liveMeaningLoading = true; liveMeaningCanRetry = true
+            transport.retryMeaningTranslation()
+            return
+        }
+        scheduleTranslation(); meanings.retry()
+    }
+
+    private func receiveLiveMeaning(_ text: String) {
+        guard usesGeminiLiveMeaning, store.preferences.meaningVisible, !text.isEmpty else { return }
+        if text.hasPrefix(liveMeaningText) {
+            liveMeaningText = text
+        } else if !liveMeaningText.hasSuffix(text) {
+            liveMeaningText += text
+        }
+        liveMeaningLoading = false; liveMeaningError = nil; liveMeaningCanRetry = true
+        if let passage = assistantPassage { cacheLiveMeaning(for: passage) }
+    }
+
+    private func cacheLiveMeaning(for passage: Passage) {
+        guard !liveMeaningText.isEmpty, var session, session.id == self.session?.id else { return }
+        let key = MeaningRequest.cacheKey(revisionKey: passage.revisionKey, language: store.preferences.meaningLanguage)
+        session.translations[key] = liveMeaningText
+        self.session = session
+        scheduleSave()
+    }
     func resetConversation() {
         guard !isRunning else { return }
         cancelReset(); meanings.reset(); saveTask?.cancel(); saveTask = nil
@@ -640,6 +759,61 @@ import MuralCore
     }
     #endif
     #if DEBUG && targetEnvironment(simulator)
+    func prepareLiveVocabularyPreview() {
+        let arguments = ProcessInfo.processInfo.arguments
+        let sample: (language: String, lemma: String, meaning: String, form: String, quote: String, transcript: String)
+        if arguments.contains("--preview-vocabulary-ja") {
+            sample = ("ja", "お茶", "tea", "お茶", "昨日はお茶を飲みました", "昨日お茶を飲みました。")
+        } else if arguments.contains("--preview-vocabulary-ko") {
+            sample = ("ko", "영화", "movie", "영화를", "오늘 영화를 봤어요", "오늘은 영화를 봤어요.")
+        } else {
+            sample = ("zh", "咖啡", "coffee", "咖啡", "我喝咖啡", "我喝咖啡。")
+        }
+        store.selectLanguage(sample.language)
+        store.updatePreferences { $0.hasOnboarded = true; $0.aiConsentVersion = AIProcessingConsent.version }
+        session = SessionRecord(languageID: sample.language)
+        session?.providerID = "gemini-live"
+        state = .active
+        let toolCall: [String: Any] = ["toolCall": ["functionCalls": [
+            ["id": "1", "name": "propose_vocabulary",
+             "args": ["lemma": sample.lemma, "meaning": sample.meaning, "form": sample.form, "quote": sample.quote]],
+            ["id": "2", "name": "propose_vocabulary",
+             "args": ["lemma": "猫", "meaning": "cat", "form": "猫", "quote": "猫"]]
+        ]]]
+        let input: [String: Any] = ["serverContent": ["inputTranscription": ["text": sample.transcript]]]
+        guard let toolData = try? JSONSerialization.data(withJSONObject: toolCall),
+              let inputData = try? JSONSerialization.data(withJSONObject: input) else { return }
+        transport.receiveGeminiPreviewFrame(.string(String(decoding: toolData, as: UTF8.self)))
+        transport.receiveGeminiPreviewFrame(.data(inputData))
+    }
+
+    func prepareLiveTranslationPreview() {
+        guard ProcessInfo.processInfo.arguments.contains("--preview") else { return }
+        api.setProvider(.googleAIStudio)
+        conversationProvider = .personalKey
+        store.selectLanguage("ja")
+        store.updatePreferences { $0.hasOnboarded = true; $0.meaningVisible = true; $0.meaningLanguage = "Korean" }
+        var record = SessionRecord(languageID: "ja")
+        record.providerID = "gemini-live"
+        record.append(Fragment(speaker: .assistant, text: "今日はお茶を飲みます。", startMS: 0, endMS: 1800))
+        session = record; state = .active
+
+        let setup = GeminiLiveTranslateTransport.setupMessage(targetLanguageCode: "ko")["setup"] as? [String: Any]
+        let generation = setup?["generationConfig"] as? [String: Any]
+        let translation = generation?["translationConfig"] as? [String: Any]
+        let setupIsValid = setup?["model"] as? String == "models/gemini-3.5-live-translate-preview" &&
+            generation?["responseModalities"] as? [String] == ["AUDIO"] &&
+            translation?["targetLanguageCode"] as? String == "ko" &&
+            translation?["echoTargetLanguage"] as? Bool == true &&
+            setup?["inputAudioTranscription"] != nil && setup?["outputAudioTranscription"] != nil
+
+        handle(["type": "session.assistant_output.started"])
+        receiveLiveMeaning("오늘은 차를 마셔요.")
+        handle(["type": "session.assistant_output.completed"])
+        notice = setupIsValid && meaning == "오늘은 차를 마셔요." && meanings.text.isEmpty
+            ? "Live Translate setup passed" : "Live Translate setup failed"
+    }
+
     func prepareCaptionFollowingPreview() {
         guard ProcessInfo.processInfo.arguments.contains("--preview-caption-following") else { return }
         store.selectLanguage("ru")
@@ -729,7 +903,27 @@ import MuralCore
         return FinalAssessmentResult(sessionID: snapshot.id, languageID: snapshot.languageID, assessment: proposed,
                                      inputTokens: result.usage.input, outputTokens: result.usage.output, searchCalls: result.usage.searches)
     }
+    private func savePendingLiveWords() {
+        guard hasAIConsent, var current = session, !pendingLiveWords.isEmpty else { return }
+        var changed = false
+        pendingLiveWords = pendingLiveWords.filter { word in
+            guard Date().timeIntervalSince(word.receivedAt) <= 8 else {
+                vocabularyLog.notice("Vocabulary proposal expired without matching the learner transcript")
+                return false
+            }
+            let accepted = LearningEngine.saveLiveWord(lemma: word.lemma, meaning: word.meaning, form: word.form,
+                                                       quote: word.quote, in: &current)
+            changed = changed || accepted
+            return !accepted
+        }
+        if changed {
+            session = current; save()
+            vocabularyLog.notice("Transcript-supported Gemini Live vocabulary saved")
+        }
+    }
+
     private func scheduleAssessment() {
+        guard session?.providerID != "gemini-live" else { return }
         assessmentTask?.cancel()
         assessmentTask = Task { [weak self] in
             do {
@@ -783,7 +977,7 @@ import MuralCore
                 guard self.session?.id == snapshot.id, self.state == .active else { return }
                 self.addUsage(result.usage)
                 if !result.sources.isEmpty {
-                    self.session?.topics.append(TopicBrief(languageID: targetLanguage.id, query: "From our conversation", text: result.text, sources: result.sources))
+                    self.session?.topics.append(TopicBrief(languageID: targetLanguage.id, query: "From our conversation", text: result.text, sources: result.sources, searchEntryPointHTML: result.searchEntryPointHTML))
                 }
                 self.append("commentary", result.text, delegationID: id); self.save()
             } catch is CancellationError { }
@@ -862,7 +1056,7 @@ import MuralCore
         let result = try await api.respond(instructions: TeachingPolicy.currentTopic(language: targetLanguage), input: String(query.prefix(500)), search: true, purpose: "topic")
         guard generation == languageGeneration else { throw CancellationError() }
         guard !result.sources.isEmpty else { throw TopicError.unsourced }
-        let brief = TopicBrief(languageID: targetLanguage.id, query: query, text: result.text, sources: result.sources)
+        let brief = TopicBrief(languageID: targetLanguage.id, query: query, text: result.text, sources: result.sources, searchEntryPointHTML: result.searchEntryPointHTML)
         if session == nil || !isRunning {
             var saved = SessionRecord(languageID: targetLanguage.id, title: query); saved.endedAt = .now; saved.topics = [brief]
             saved.inputTokens = result.usage.input; saved.outputTokens = result.usage.output; saved.searchCalls = result.usage.searches; store.save(saved)

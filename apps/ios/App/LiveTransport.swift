@@ -16,6 +16,8 @@ struct HostedConnectRequest {
     var onEvent: (([String: Any]) -> Void)?
     var onLevels: ((Double, Double) -> Void)?
     var onFailure: ((String) -> Void)?
+    var onMeaningText: ((String) -> Void)?
+    var onMeaningState: ((Bool, String?) -> Void)?
     var onHostedLease: ((HostedLease) -> Void)?
     private var factory: RTCPeerConnectionFactory?
     private var peer: RTCPeerConnection?
@@ -28,6 +30,29 @@ struct HostedConnectRequest {
     private var closing = false
     private var ownsAudioActivation = false
     private var lastInput = 0.0, lastOutput = 0.0
+    private var usingGemini = false
+    private lazy var gemini: GeminiLiveTransport = {
+        let transport = GeminiLiveTransport()
+        transport.onEvent = { [weak self] event in
+            guard let self else { return }
+            if event["type"] as? String == "session.started" { self.started = true }
+            self.onEvent?(event)
+        }
+        transport.onLevels = { [weak self] input, output in self?.onLevels?(input, output) }
+        transport.onMeaningText = { [weak self] text in self?.onMeaningText?(text) }
+        transport.onMeaningState = { [weak self] loading, error in self?.onMeaningState?(loading, error) }
+        transport.onFailure = { [weak self] message in
+            guard let self, self.usingGemini else { return }
+            self.onFailure?(message)
+        }
+        return transport
+    }()
+    #if DEBUG && targetEnvironment(simulator)
+    func receiveGeminiPreviewFrame(_ frame: URLSessionWebSocketTask.Message) {
+        gemini.receivePreviewFrame(frame)
+    }
+    #endif
+
     private lazy var networkRecovery = makeNetworkRecovery()
     private func makeNetworkRecovery(timeout: Duration = .seconds(8)) -> VoiceConnectionRecovery {
         VoiceConnectionRecovery(timeout: timeout) { [weak self] in
@@ -39,11 +64,24 @@ struct HostedConnectRequest {
     private var hostedClient: HostedClient?
     private var hostedCloseRequested = false
 
-    func connect(api: APIClient, instructions: String, history: [[String: Any]], hosted: HostedConnectRequest? = nil) async throws {
+    func connect(api: APIClient, instructions: String, history: [[String: Any]], hosted: HostedConnectRequest? = nil,
+                 meaningTargetCode: String? = nil) async throws {
         disconnect()
         closing = false
         hostedCloseRequested = false
         let token = UUID(); attempt = token
+        if hosted == nil && api.conversationProvider == .personalKey && api.provider == .googleAIStudio {
+            guard let key = CredentialStore.read(.googleAIStudio) else { throw APIClient.APIError.missingKey }
+            usingGemini = true; started = false
+            do {
+                try await gemini.connect(key: key, instructions: instructions, history: history, meaningTargetCode: meaningTargetCode)
+                guard attempt == token else { gemini.disconnect(); usingGemini = false; throw CancellationError() }
+                return
+            } catch {
+                gemini.disconnect(); usingGemini = false
+                throw error
+            }
+        }
         let granted = await AVAudioApplication.requestRecordPermission()
         guard granted else { throw TransportError.microphone }
         try Task.checkCancellation()
@@ -132,20 +170,33 @@ struct HostedConnectRequest {
     }
 
     @discardableResult func send(_ event: [String: Any]) -> Bool {
+        if usingGemini { return gemini.send(event) }
         guard let channel, channel.readyState == .open, let data = try? JSONSerialization.data(withJSONObject: event) else { return false }
         return channel.sendData(RTCDataBuffer(data: data, isBinary: false))
     }
     func mute(_ muted: Bool) {
+        if usingGemini { gemini.mute(muted); isMuted = muted; return }
         isMuted = muted; localTrack?.isEnabled = !muted
         _ = send(["type": muted ? "session.input_audio.mute" : "session.input_audio.unmute", "event_id": UUID().uuidString])
     }
+    func setMeaningTarget(_ code: String?) {
+        guard usingGemini else { return }
+        gemini.setMeaningTarget(code)
+    }
+    func retryMeaningTranslation() {
+        guard usingGemini else { return }
+        gemini.retryMeaningTranslation()
+    }
     func close() {
+        if usingGemini { closing = true; isMuted = true; gemini.close(); return }
         networkRecovery.connected()
         closing = true; localTrack?.isEnabled = false; isMuted = true
         _ = send(["type": "session.close", "event_id": UUID().uuidString])
         closeHostedSession()
     }
     func disconnect() {
+        gemini.disconnect()
+        usingGemini = false
         networkRecovery.connected()
         closeHostedSession()
         hostedLease = nil; hostedClient = nil

@@ -2,17 +2,20 @@ import XCTest
 @testable import MuralCore
 
 final class AdditionalLanguageTests: XCTestCase {
-    private let ids = ["de", "it", "pt", "zh", "sr", "el", "tl", "nl", "ru"]
+    private let ids = ["de", "it", "pt", "zh", "th", "sr", "el", "tl", "nl", "ru", "ja", "ko"]
     private let samples = [
         ("de", "Ich gehe über die Straße.", "die Straße", "Straße", "street"),
         ("it", "Vorrei un caffè.", "un caffè", "caffè", "coffee"),
         ("pt", "Eu gosto de pão e maçã.", "o pão", "pão", "bread"),
         ("zh", "我想去银行。", "银行", "银行", "bank"),
+        ("th", "ฉันอยากไปตลาด", "ตลาด", "ตลาด", "market"),
         ("sr", "Može jedna kafa sa mlekom?", "kafa", "kafa", "coffee"),
         ("tl", "Mag-aaral ako araw-araw.", "mag-aral", "Mag-aaral", "study"),
         ("el", "Θα ήθελα έναν καφέ.", "καφές", "καφέ", "coffee"),
         ("nl", "Ik fiets naar huis.", "fietsen", "fiets", "to cycle"),
-        ("ru", "Я читаю книгу.", "книга", "книгу", "book")
+        ("ru", "Я читаю книгу.", "книга", "книгу", "book"),
+        ("ja", "今日は映画を見ました。", "映画", "映画", "movie"),
+        ("ko", "오늘은 영화를 봤어요.", "영화", "영화", "movie")
     ]
 
     private func session(_ id: String, text: String = "radio", lemma: String = "radio", form: String = "radio", meaning: String = "radio", day: Int = 0, supported: Bool = false, typed: Bool = false) -> SessionRecord {
@@ -29,15 +32,21 @@ final class AdditionalLanguageTests: XCTestCase {
     }
 
     func testRegistrationPreservesOldIDsAndSetsRequestedVarieties() {
-        XCTAssertEqual(LanguageRegistry.all.map(\.id), ["nb", "es", "en", "fr", "de", "it", "pt", "zh", "sr", "el", "tl", "nl", "ru"])
-        for (id, locale, greeting) in [("de", "de-DE", "Hallo!"), ("it", "it-IT", "Ciao!"), ("pt", "pt-BR", "Olá!"), ("zh", "zh-CN", "你好！"), ("sr", "sr-Latn-RS", "Zdravo!"), ("el", "el-GR", "Γεια σου!"), ("tl", "tl-PH", "Kumusta!"), ("nl", "nl-NL", "Hoi!"), ("ru", "ru-RU", "Привет!")] {
+        XCTAssertEqual(LanguageRegistry.all.map(\.id), ["nb", "es", "en", "fr", "de", "it", "pt", "zh", "th", "sr", "el", "tl", "nl", "ru", "ja", "ko"])
+        for (id, locale, greeting) in [("de", "de-DE", "Hallo!"), ("it", "it-IT", "Ciao!"), ("pt", "pt-BR", "Olá!"), ("zh", "zh-CN", "你好！"), ("th", "th-TH", "สวัสดี!"), ("sr", "sr-Latn-RS", "Zdravo!"), ("el", "el-GR", "Γεια σου!"), ("tl", "tl-PH", "Kumusta!"), ("nl", "nl-NL", "Hoi!"), ("ru", "ru-RU", "Привет!"), ("ja", "ja-JP", "こんにちは！"), ("ko", "ko-KR", "안녕하세요!")] {
             XCTAssertEqual(LanguageRegistry.module(for: id)?.locale, locale)
             XCTAssertEqual(LanguageRegistry.module(for: id)?.greeting, greeting)
         }
         XCTAssertTrue(MeaningLanguages.all.contains("Chinese (Simplified)"))
         XCTAssertEqual(MeaningLanguages.greeting(in: "Chinese (Simplified)"), "你好！")
+        XCTAssertTrue(MeaningLanguages.all.contains("Thai"))
+        XCTAssertEqual(MeaningLanguages.greeting(in: "Thai"), "สวัสดี!")
         XCTAssertTrue(MeaningLanguages.all.contains("Serbian (Latin)"))
         XCTAssertEqual(MeaningLanguages.greeting(in: "Serbian (Latin)"), "Zdravo!")
+        XCTAssertTrue(MeaningLanguages.all.contains("Japanese"))
+        XCTAssertEqual(MeaningLanguages.greeting(in: "Japanese"), "こんにちは！")
+        XCTAssertTrue(MeaningLanguages.all.contains("Korean"))
+        XCTAssertEqual(MeaningLanguages.greeting(in: "Korean"), "안녕하세요!")
     }
 
     func testAllPromptPathsUseEachNewTargetAndItsRegionalGuidance() throws {
@@ -174,6 +183,37 @@ final class AdditionalLanguageTests: XCTestCase {
         XCTAssertNil(MandarinPinyin.reading("Hello, Mural 2026! ☕️"))
     }
 
+    func testJapaneseAndKoreanWordLinksPreserveSourceAndSelectWords() {
+        let japanese = "今日は映画を見ました。"
+        let japaneseSegments = CaptionWords.segments(japanese, languageID: "ja")
+        XCTAssertEqual(japaneseSegments.map(\.text).joined(), japanese)
+        XCTAssertGreaterThan(japaneseSegments.compactMap(\.lookup).count, 1)
+
+        let korean = "오늘은 영화를 봤어요."
+        let koreanSegments = CaptionWords.segments(korean, languageID: "ko")
+        XCTAssertEqual(koreanSegments.map(\.text).joined(), korean)
+        XCTAssertGreaterThanOrEqual(koreanSegments.compactMap(\.lookup).count, 3)
+    }
+
+    func testJapaneseAndKoreanRemainSelectedWhenTranscriptDetectorConfusesThem() throws {
+        for language in [LanguageModule.japanese, .korean] {
+            XCTAssertFalse(TeachingPolicy.supportsSpeechLanguageDetection(language: language))
+            XCTAssertFalse(TeachingPolicy.shouldRedirectSpeech(
+                language: language, detectedLanguageID: language.id == "ja" ? "ko" : "ja", confidence: 0.99
+            ))
+        }
+    }
+
+    func testGeminiLiveTranslateTargetsCoverEveryMeaningLanguage() {
+        for language in MeaningLanguages.all {
+            XCTAssertFalse(MeaningLanguages.liveTranslationCode(for: language)?.isEmpty ?? true, language)
+        }
+        XCTAssertEqual(MeaningLanguages.liveTranslationCode(for: "Japanese"), "ja")
+        XCTAssertEqual(MeaningLanguages.liveTranslationCode(for: "Korean"), "ko")
+        XCTAssertEqual(MeaningLanguages.liveTranslationCode(for: "Chinese (Simplified)"), "zh-Hans")
+        XCTAssertNil(MeaningLanguages.liveTranslationCode(for: "Unknown"))
+    }
+
     func testSpacedLanguageWordLinksKeepAccentsApostrophesAndLineBreaks() {
         for (text, expected) in [("  J'ai déjà\nvisité ce marché.  ", ["J'ai", "déjà", "visité", "ce", "marché"]),
                                  ("Olá!\n pão  e maçã.", ["Olá", "pão", "e", "maçã"])] {
@@ -181,5 +221,12 @@ final class AdditionalLanguageTests: XCTestCase {
             XCTAssertEqual(segments.map(\.text).joined(), text)
             XCTAssertEqual(segments.compactMap(\.lookup), expected)
         }
+    }
+
+    func testThaiWordLinksUsePlatformWordBoundaries() {
+        let text = "ฉันอยากไปตลาด"
+        let segments = CaptionWords.segments(text, languageID: "th")
+        XCTAssertEqual(segments.map(\.text).joined(), text)
+        XCTAssertEqual(segments.compactMap(\.lookup), ["ฉัน", "อยาก", "ไป", "ตลาด"])
     }
 }

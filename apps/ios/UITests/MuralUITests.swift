@@ -177,6 +177,8 @@ final class MuralUITests: XCTestCase {
             ("Italian · Italy", "Italian", "Ciao!", "Un caffè?"),
             ("Portuguese · Brazil", "Portuguese", "Olá!", "Um cafezinho?"),
             ("Mandarin Chinese · Mainland China", "Mandarin Chinese", "你好！", "喝杯咖啡？"),
+            ("Japanese · Japan", "Japanese", "こんにちは！", "コーヒーでも？"),
+            ("Korean · South Korea", "Korean", "안녕하세요!", "커피 한잔할까요?"),
             ("Tagalog (Filipino) · Philippines", "Tagalog (Filipino)", "Kumusta!", "Kape tayo?"),
             ("Dutch · Netherlands", "Dutch", "Hoi!", "Een koffie?"),
             ("Russian · Standard", "Russian", "Привет!", "Выпьем кофе?")
@@ -1101,6 +1103,47 @@ final class MuralUITests: XCTestCase {
             XCTAssertEqual(app.staticTexts["meaning-caption"].label, greeting)
             app.terminate()
         }
+    }
+
+    func testGeminiLiveProposalCreatesAFlashcardAfterTranscriptArrives() {
+        checkGeminiLiveFlashcard(expectedWord: "咖啡", expectedMeaning: "coffee")
+    }
+
+    func testGeminiLiveProposalCreatesJapaneseFlashcardWhenQuoteDiffers() {
+        checkGeminiLiveFlashcard(expectedWord: "お茶", expectedMeaning: "tea", language: "ja")
+    }
+
+    func testGeminiLiveProposalCreatesKoreanFlashcardWhenQuoteDiffers() {
+        checkGeminiLiveFlashcard(expectedWord: "영화", expectedMeaning: "movie", language: "ko")
+    }
+
+    private func checkGeminiLiveFlashcard(expectedWord: String, expectedMeaning: String, language: String? = nil) {
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview", "--preview-live-vocabulary"]
+        if let language { app.launchArguments.append("--preview-vocabulary-\(language)") }
+        app.launch()
+        let words = app.tabBars.buttons["Words"]
+        XCTAssertTrue(words.waitForExistence(timeout: 8))
+        words.tap()
+        let open = app.buttons["open-flashcards"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.tap()
+        XCTAssertEqual(app.staticTexts["flashcard-word"].label, expectedWord)
+        app.buttons["reveal-flashcard"].tap()
+        XCTAssertEqual(app.staticTexts["flashcard-meaning"].label, expectedMeaning)
+        XCTAssertEqual(app.descendants(matching: .any)["flashcard-pager"].firstMatch.value as? String, "1 of 1")
+    }
+
+    func testGeminiLiveTranslateDrivesKoreanSubtitleWithoutTextHelper() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview", "--preview-live-translation"]
+        app.launch()
+        let target = app.staticTexts["target-caption"]
+        let meaning = app.staticTexts["meaning-caption"]
+        XCTAssertTrue(target.waitForExistence(timeout: 8))
+        XCTAssertEqual(target.label, "今日はお茶を飲みます。")
+        XCTAssertEqual(meaning.label, "오늘은 차를 마셔요.")
+        XCTAssertTrue(app.staticTexts["Live Translate setup passed"].exists)
     }
 
     func testFlashcardsRevealNavigateAndIgnoreVerticalSwipes() {

@@ -112,4 +112,28 @@ class MandarinPinyinTest {
         }
         assertEquals(listOf<String>(), CaptionWords.segments("2026 — ☕️", "en", reader).mapNotNull { it.lookup })
     }
+
+    @Test fun ThaiJapaneseAndKoreanCaptionsUsePlatformWordBoundariesWhenRequested() {
+        val thaiReader = object : HanReader {
+            override fun words(text: String) = listOf(text)
+            override fun languageWords(text: String, languageID: String) =
+                when (languageID) {
+                    "th" -> listOf("ฉัน", "อยาก", "ไป", "ตลาด")
+                    "ja" -> listOf("今日", "は", "映画", "を", "見ました", "。")
+                    "ko" -> listOf("오늘은", " ", "영화를", " ", "봤어요", ".")
+                    else -> null
+                }
+            override fun reading(word: String) = null
+        }
+        val text = "ฉันอยากไปตลาด"
+        val segments = CaptionWords.segments(text, "th", thaiReader)
+        assertEquals(text, segments.joinToString("") { it.text })
+        assertEquals(listOf("ฉัน", "อยาก", "ไป", "ตลาด"), segments.mapNotNull { it.lookup })
+
+        for ((id, sample) in listOf("ja" to "今日は映画を見ました。", "ko" to "오늘은 영화를 봤어요.")) {
+            val segmented = CaptionWords.segments(sample, id, thaiReader)
+            assertEquals(sample, segmented.joinToString("") { it.text })
+            assertTrue(segmented.mapNotNull { it.lookup }.size > 1)
+        }
+    }
 }

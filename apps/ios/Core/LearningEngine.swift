@@ -30,6 +30,48 @@ public struct LearnerState: Sendable {
 }
 
 public enum LearningEngine {
+    /// Attach a Live vocabulary proposal to the transcript that actually supports it.
+    @discardableResult
+    public static func saveLiveWord(lemma: String, meaning: String, form: String, quote: String, in session: inout SessionRecord) -> Bool {
+        let lemma = lemma.trimmingCharacters(in: .whitespacesAndNewlines)
+        let meaning = meaning.trimmingCharacters(in: .whitespacesAndNewlines)
+        let form = form.trimmingCharacters(in: .whitespacesAndNewlines)
+        let quote = quote.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let passage = session.passages.last(where: { $0.speaker == .user }),
+              !lemma.isEmpty, !meaning.isEmpty, !form.isEmpty, !quote.isEmpty,
+              quote.localizedCaseInsensitiveContains(form) else { return false }
+        let transcript = passage.text
+        let evidenceQuote: String
+        if let range = transcript.range(of: quote, options: .caseInsensitive) {
+            evidenceQuote = String(transcript[range])
+        } else {
+            // Gemini hears the audio separately from transcription. Its quote can differ in
+            // punctuation or surrounding words even when the spoken form matches the transcript.
+            let escapedForm = NSRegularExpression.escapedPattern(for: form)
+            let usesUnspacedScript = session.languageID == "ja" || session.languageID == "zh" || session.languageID == "th"
+            let pattern = usesUnspacedScript ? escapedForm : "(?<![\\p{L}\\p{M}\\p{N}])\(escapedForm)(?![\\p{L}\\p{M}\\p{N}])"
+            guard let range = transcript.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return false }
+            evidenceQuote = String(transcript[range])
+        }
+        let word = WordProposal(lemma: lemma, meaning: meaning, form: form, kind: .exposure, confidence: 0.8,
+                                sourceIDs: passage.fragments.map(\.id), quote: evidenceQuote, language: session.languageID)
+        let index = session.assessments.firstIndex { $0.passageID == passage.id }
+        var evidence = index.map { session.assessments[$0] } ?? Assessment(
+            passageID: passage.id, revisionKey: passage.revisionKey, outcome: .uncertain,
+            suggestedLevel: 0, nextGoal: "", capability: "", words: [], context: session.themeID ?? "free"
+        )
+        if index == nil { evidence.vocabularyOnly = true }
+        if evidence.words.contains(where: { $0.key == word.key }) && evidence.revisionKey == passage.revisionKey { return true }
+        evidence.revisionKey = passage.revisionKey
+        evidence.words.removeAll { $0.key == word.key }
+        evidence.words.insert(word, at: 0)
+        evidence.words = Array(evidence.words.prefix(12))
+        guard let validated = validate(evidence, session: session), validated.words.contains(where: { $0.key == word.key }) else { return false }
+        if let index { session.assessments[index] = validated }
+        else { session.assessments.append(validated) }
+        return true
+    }
+
     public static func validate(_ proposal: Assessment, session: SessionRecord) -> Assessment? {
         guard LanguageRegistry.module(for: session.languageID) != nil,
               let passage = session.passages.first(where: { $0.id == proposal.passageID && $0.speaker == .user }),
@@ -77,15 +119,17 @@ public enum LearningEngine {
             for raw in session.assessments.sorted(by: { $0.createdAt < $1.createdAt }) {
                 guard !seen.contains(raw.passageID), let a = validate(raw, session: session) else { continue }
                 seen.insert(raw.passageID)
-                count += 1
-                if a.outcome == .breakdown { level = max(0, level - 1); successes = 0 }
-                else if a.outcome == .success {
-                    successes += 1
-                    if successes >= 2 { level = min(5, max(level, min(level + 1, a.suggestedLevel))); successes = 0 }
-                } else { successes = 0 }
-                if !a.nextGoal.isEmpty { nextGoal = a.nextGoal }
-                if a.outcome == .success && !a.capability.isEmpty {
-                    capabilityEvidence[a.capability, default: []].insert("\(calendar.startOfDay(for: a.createdAt))|\(a.context)")
+                if a.vocabularyOnly != true {
+                    count += 1
+                    if a.outcome == .breakdown { level = max(0, level - 1); successes = 0 }
+                    else if a.outcome == .success {
+                        successes += 1
+                        if successes >= 2 { level = min(5, max(level, min(level + 1, a.suggestedLevel))); successes = 0 }
+                    } else { successes = 0 }
+                    if !a.nextGoal.isEmpty { nextGoal = a.nextGoal }
+                    if a.outcome == .success && !a.capability.isEmpty {
+                        capabilityEvidence[a.capability, default: []].insert("\(calendar.startOfDay(for: a.createdAt))|\(a.context)")
+                    }
                 }
                 var seenWords = Set<String>()
                 for word in a.words where !hiddenWords.contains(word.key) && seenWords.insert(word.key).inserted {
