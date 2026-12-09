@@ -20,7 +20,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -140,13 +142,21 @@ class TurnTransport(context: Context, private val scope: CoroutineScope) : Voice
         return reply(TurnGuidance.prompt(used)).also { guidance.consumed(used) }
     }
 
-    private suspend fun speak(api: APIClient, text: String) {
-        val clean = text.trim().take(MAX_SPOKEN_CHARS)
-        if (clean.isEmpty()) return
-        val pcm = Wav.decode(api.speak(clean)) ?: throw APIClient.APIException.InvalidResponse
-        val start = elapsedMS()
-        emitTranscript("session.output_transcript.delta", clean, start, start + pcm.durationMS)
-        play(pcm)
+    /** Speaks sentence by sentence: speech servers rarely stream, and synthesis time grows with the text, so the
+     * first sentence plays after a fraction of the whole reply's wait while the next one is synthesized. */
+    private suspend fun speak(api: APIClient, text: String) = coroutineScope {
+        val chunks = SpokenChunks.split(text.trim().take(MAX_SPOKEN_CHARS))
+        if (chunks.isEmpty()) return@coroutineScope
+        var next = async { api.speak(chunks[0].trim()) }
+        for ((index, chunk) in chunks.withIndex()) {
+            val wav = next.await()
+            if (index + 1 < chunks.size) next = async { api.speak(chunks[index + 1].trim()) }
+            val pcm = Wav.decode(wav) ?: throw APIClient.APIException.InvalidResponse
+            val start = elapsedMS()
+            // Chunks keep their leading space, so the fragments read as the original reply.
+            emitTranscript("session.output_transcript.delta", chunk, start, start + pcm.durationMS)
+            play(pcm)
+        }
     }
 
     private fun emitTranscript(type: String, text: String, start: Int, end: Int) = onEvent?.invoke(buildJsonObject {
@@ -344,10 +354,53 @@ internal class SpeechDetector(private val frameMillis: Int) {
         const val FLOOR_RATIO = 3.0
         const val FLOOR_ADAPTATION = 0.05
         const val ONSET_MS = 60
-        // Learners pause to find words; a short gap must not end their turn.
-        const val END_SILENCE_MS = 1_200
+        // Learners pause to find words, so a short gap must not end their turn; every extra
+        // millisecond here is also added to Mural's reply time.
+        const val END_SILENCE_MS = 800
         const val MIN_VOICED_MS = 250
         const val MAX_UTTERANCE_MS = 30_000
+    }
+}
+
+/** Splits a reply into sentences for speech. The chunks concatenate back to the input, keeping the space before
+ * each sentence for the transcript. A piece shorter than [minChars], such as "Sr.", stays with the next one. */
+internal object SpokenChunks {
+    private const val ENDINGS = ".!?…。！？"
+    private const val CLOSERS = "\"'”’»)]」』"
+    private const val CJK_ENDINGS = "。！？"
+
+    fun split(text: String, minChars: Int = 6): List<String> {
+        val chunks = mutableListOf<String>()
+        var start = 0
+        var index = 0
+        while (index < text.length) {
+            val char = text[index]
+            if (char in ENDINGS || char == '\n') {
+                val mark = index
+                while (index + 1 < text.length && (text[index + 1] in ENDINGS || text[index + 1] in CLOSERS)) index++
+                val end = index + 1
+                // "3.5" and "www.mural.chat" aren't sentence ends; Chinese and Japanese sentences have no space after them.
+                val boundary = (end == text.length || text[end].isWhitespace() || char in CJK_ENDINGS || char == '\n') &&
+                    !(char == '.' && abbreviated(text, mark))
+                // A Chinese character carries a word, so the length floor (meant for "Sr.") doesn't apply.
+                if (boundary && (char in CJK_ENDINGS || text.substring(start, end).trim().length >= minChars)) {
+                    chunks += text.substring(start, end); start = end
+                }
+            }
+            index++
+        }
+        val tail = text.substring(start)
+        if (chunks.isNotEmpty() && tail.trim().length < minChars) chunks[chunks.lastIndex] += tail
+        else if (tail.isNotBlank()) chunks += tail
+        return chunks
+    }
+
+    /** "Sr." or "Dr.": a capitalised word of up to three letters before a full stop. A short sentence such as
+     * "No." is caught too, which only means it is spoken together with the next one. */
+    private fun abbreviated(text: String, dot: Int): Boolean {
+        var from = dot
+        while (from > 0 && text[from - 1].isLetter()) from--
+        return dot - from in 1..3 && text[from].isUpperCase()
     }
 }
 

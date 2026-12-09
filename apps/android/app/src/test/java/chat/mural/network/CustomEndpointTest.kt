@@ -169,19 +169,31 @@ class CustomEndpointTest {
     @Test fun speechDetectorWaitsForOnsetAndALearnersPauseAndDropsClicks() {
         val detector = SpeechDetector(20)
         fun feed(level: Double, frames: Int) = (1..frames).map { detector.feed(level) }
+        val pause = SpeechDetector.END_SILENCE_MS / 20
         feed(0.002, 50)
         assertEquals(SpeechDetector.Event.START, feed(0.08, 3).last())
         feed(0.08, 30)
-        assertEquals("a one-second pause is still the same turn", SpeechDetector.Event.NONE, feed(0.002, 50).last())
+        assertEquals("a pause just under the limit is still the same turn", SpeechDetector.Event.NONE, feed(0.002, pause - 1).last())
         assertTrue(detector.active)
         feed(0.08, 10)
-        assertEquals(SpeechDetector.Event.END, feed(0.002, 60).last())
+        assertEquals(SpeechDetector.Event.END, feed(0.002, pause).last())
         assertFalse(detector.active)
 
         feed(0.08, 3)
-        assertEquals("a click is not a turn", SpeechDetector.Event.DISCARD, feed(0.002, 60).last())
+        assertEquals("a click is not a turn", SpeechDetector.Event.DISCARD, feed(0.002, pause).last())
 
         feed(0.08, 13)
-        assertEquals("a 260 ms \"sí\" counts its onset and isn't discarded", SpeechDetector.Event.END, feed(0.002, 60).last())
+        assertEquals("a 260 ms \"sí\" counts its onset and isn't discarded", SpeechDetector.Event.END, feed(0.002, pause).last())
+    }
+
+    @Test fun spokenChunksSplitSentencesAndRejoinToTheReply() {
+        val reply = "¡Claro! ¿Lo quieres con leche? El Sr. García pidió 3.5 euros… «Vale.» Gracias"
+        val chunks = SpokenChunks.split(reply)
+        assertEquals(listOf("¡Claro!", " ¿Lo quieres con leche?", " El Sr. García pidió 3.5 euros…", " «Vale.»", " Gracias"), chunks)
+        assertEquals("the transcript reads as the original reply", reply, chunks.joinToString(""))
+        assertEquals(listOf("你好！", "我想要一杯拿铁。"), SpokenChunks.split("你好！我想要一杯拿铁。"))
+        assertEquals("a short final piece stays with the sentence before it", listOf("Muy bien, gracias. Sí."), SpokenChunks.split("Muy bien, gracias. Sí."))
+        assertEquals(listOf("Hola"), SpokenChunks.split("Hola"))
+        assertTrue(SpokenChunks.split("  ").isEmpty())
     }
 }

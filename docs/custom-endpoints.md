@@ -26,8 +26,8 @@ python scripts/check_custom_endpoint.py --base-url https://example.com/v1 \
 
 ## How voice differs from OpenAI voice
 
-- It takes turns. Mural stops listening while it thinks and speaks, so you can't interrupt it. A pause of about 1.2 seconds ends your turn.
-- Replies arrive a few seconds later than realtime voice, depending on your server.
+- It takes turns. Mural stops listening while it thinks and speaks, so you can't interrupt it. A pause of about 0.8 seconds ends your turn.
+- Replies arrive a few seconds later than realtime voice, depending on your server. Mural speaks a reply sentence by sentence, synthesizing the next sentence while the current one plays, so the wait is roughly transcription + reply + the first sentence's speech. Most speech servers return audio only once a whole request is done, and a long request takes several seconds.
 - Speech recognition can quietly "fix" a learner's mistakes, so corrections and assessments see what the server heard.
 - Transcription is told to expect the learning language, because auto-detection can turn accented speech into an English translation. A reply in another language may therefore transcribe poorly.
 - The accent guidance can't shape a text-to-speech voice. If your server's voices are tied to one language, change **Voice name** when you switch learning language.

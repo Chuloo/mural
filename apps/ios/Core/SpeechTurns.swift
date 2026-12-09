@@ -7,8 +7,9 @@ public struct SpeechDetector: Sendable {
     public static let floorRatio = 3.0
     public static let floorAdaptation = 0.05
     public static let onsetMS = 60
-    /// Learners pause to find words; a short gap must not end their turn.
-    public static let endSilenceMS = 1_200
+    /// Learners pause to find words, so a short gap must not end their turn; every extra
+    /// millisecond here is also added to Mural's reply time.
+    public static let endSilenceMS = 800
     public static let minVoicedMS = 250
     public static let maxUtteranceMS = 30_000
 
@@ -39,6 +40,50 @@ public struct SpeechDetector: Sendable {
     }
 
     public mutating func reset() { active = false; onset = 0 }
+}
+
+/// Splits a reply into sentences for speech. The chunks concatenate back to the input, keeping the space before
+/// each sentence for the transcript. A piece shorter than `minCharacters`, such as "Sr.", stays with the next one.
+public enum SpokenChunks {
+    private static let endings: Set<Character> = [".", "!", "?", "…", "。", "！", "？"]
+    private static let closers: Set<Character> = ["\"", "'", "”", "’", "»", ")", "]", "」", "』"]
+    private static let cjkEndings: Set<Character> = ["。", "！", "？"]
+
+    public static func split(_ text: String, minCharacters: Int = 6) -> [String] {
+        let characters = Array(text)
+        var chunks: [String] = []
+        var start = 0, index = 0
+        func piece(_ from: Int, _ to: Int) -> String { String(characters[from..<to]) }
+        while index < characters.count {
+            let character = characters[index]
+            if endings.contains(character) || character == "\n" {
+                let mark = index
+                while index + 1 < characters.count, endings.contains(characters[index + 1]) || closers.contains(characters[index + 1]) { index += 1 }
+                let end = index + 1
+                // "3.5" and "www.mural.chat" aren't sentence ends; Chinese and Japanese sentences have no space after them.
+                let boundary = (end == characters.count || characters[end].isWhitespace || cjkEndings.contains(character) || character == "\n")
+                    && !(character == "." && abbreviated(characters, mark))
+                // A Chinese character carries a word, so the length floor (meant for "Sr.") doesn't apply.
+                if boundary, cjkEndings.contains(character) || piece(start, end).trimmingCharacters(in: .whitespacesAndNewlines).count >= minCharacters {
+                    chunks.append(piece(start, end)); start = end
+                }
+            }
+            index += 1
+        }
+        let tail = piece(start, characters.count)
+        let trimmed = tail.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !chunks.isEmpty, trimmed.count < minCharacters { chunks[chunks.count - 1] += tail }
+        else if !trimmed.isEmpty { chunks.append(tail) }
+        return chunks
+    }
+
+    /// "Sr." or "Dr.": a capitalised word of up to three letters before a full stop. A short sentence such as
+    /// "No." is caught too, which only means it is spoken together with the next one.
+    private static func abbreviated(_ characters: [Character], _ dot: Int) -> Bool {
+        var from = dot
+        while from > 0, characters[from - 1].isLetter { from -= 1 }
+        return (1...3).contains(dot - from) && characters[from].isUppercase
+    }
 }
 
 /// Coordinator guidance waiting for the next spoken reply. A reply request made while one is pending is dropped.

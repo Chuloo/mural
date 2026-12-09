@@ -136,16 +136,34 @@ extension LiveTransport: VoiceTransport {}
         return text
     }
 
+    /// Speaks sentence by sentence: speech servers rarely stream, and synthesis time grows with the text, so the
+    /// first sentence plays after a fraction of the whole reply's wait while the next one is synthesized.
     private func speak(_ text: String, api: APIClient) async throws {
-        let clean = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1_200))
-        guard !clean.isEmpty else { return }
-        let player = try AVAudioPlayer(data: try await api.speak(clean))
+        let chunks = SpokenChunks.split(String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1_200)))
+        func synthesize(_ index: Int) -> Task<Data, Error> {
+            let words = chunks[index].trimmingCharacters(in: .whitespacesAndNewlines)
+            return Task { try await api.speak(words) }
+        }
+        guard !chunks.isEmpty else { return }
+        var next: Task<Data, Error>? = synthesize(0)
+        defer { next?.cancel() }
+        for index in chunks.indices {
+            guard let pending = next else { return }
+            let audio = try await withTaskCancellationHandler { try await pending.value } onCancel: { pending.cancel() }
+            next = index + 1 < chunks.count ? synthesize(index + 1) : nil
+            // Chunks keep their leading space, so the fragments read as the original reply.
+            try await play(audio, transcript: chunks[index])
+        }
+    }
+
+    private func play(_ audio: Data, transcript: String) async throws {
+        let player = try AVAudioPlayer(data: audio)
         try Task.checkCancellation()
         guard work != nil else { return }
         self.player = player
         player.isMeteringEnabled = true
         let start = elapsedMS()
-        emitTranscript("session.output_transcript.delta", clean, start: start, end: start + Int(player.duration * 1000))
+        emitTranscript("session.output_transcript.delta", transcript, start: start, end: start + Int(player.duration * 1000))
         guard player.play() else { throw APIClient.APIError.invalidResponse }
         while player.isPlaying {
             try await Task.sleep(for: .milliseconds(50))

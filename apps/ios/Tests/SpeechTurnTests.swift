@@ -9,21 +9,22 @@ final class SpeechTurnTests: XCTestCase {
             for _ in 0..<frames { last = detector.feed(level) }
             return last
         }
+        let pause = SpeechDetector.endSilenceMS / 20
         _ = feed(0.002, 50)
         XCTAssertEqual(feed(0.08, 3), .start)
         _ = feed(0.08, 30)
-        XCTAssertEqual(feed(0.002, 50), .none, "a one-second pause is still the same turn")
+        XCTAssertEqual(feed(0.002, pause - 1), .none, "a pause just under the limit is still the same turn")
         XCTAssertTrue(detector.active)
         _ = feed(0.08, 10)
-        XCTAssertEqual(feed(0.002, 60), .end)
+        XCTAssertEqual(feed(0.002, pause), .end)
         XCTAssertFalse(detector.active)
         XCTAssertEqual(detector.silenceMS, SpeechDetector.endSilenceMS)
         _ = feed(0.08, 3)
-        XCTAssertEqual(feed(0.002, 60), .discard, "a click is not a turn")
+        XCTAssertEqual(feed(0.002, pause), .discard, "a click is not a turn")
 
         _ = feed(0.08, 3)
         _ = feed(0.08, 10)
-        XCTAssertEqual(feed(0.002, 60), .end, "a 260 ms \"sí\" counts its onset and isn't discarded")
+        XCTAssertEqual(feed(0.002, pause), .end, "a 260 ms \"sí\" counts its onset and isn't discarded")
 
         var limited = SpeechDetector()
         var last = SpeechDetector.Event.none
@@ -78,5 +79,16 @@ final class SpeechTurnTests: XCTestCase {
         for bad in ["http://example.com/v1", "https://user:pass@example.com/v1", "https://example.com/v1?x=1", "https://example.com/#x", "example.com", ""] {
             XCTAssertNil(CustomEndpointURL.parse(bad), bad)
         }
+    }
+
+    func testSpokenChunksSplitSentencesAndRejoinToTheReply() {
+        let reply = "¡Claro! ¿Lo quieres con leche? El Sr. García pidió 3.5 euros… «Vale.» Gracias"
+        let chunks = SpokenChunks.split(reply)
+        XCTAssertEqual(chunks, ["¡Claro!", " ¿Lo quieres con leche?", " El Sr. García pidió 3.5 euros…", " «Vale.»", " Gracias"])
+        XCTAssertEqual(chunks.joined(), reply, "the transcript reads as the original reply")
+        XCTAssertEqual(SpokenChunks.split("你好！我想要一杯拿铁。"), ["你好！", "我想要一杯拿铁。"])
+        XCTAssertEqual(SpokenChunks.split("Muy bien, gracias. Sí."), ["Muy bien, gracias. Sí."], "a short final piece stays with the sentence before it")
+        XCTAssertEqual(SpokenChunks.split("Hola"), ["Hola"])
+        XCTAssertTrue(SpokenChunks.split("  ").isEmpty)
     }
 }
