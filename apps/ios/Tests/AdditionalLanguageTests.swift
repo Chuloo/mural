@@ -157,10 +157,13 @@ final class AdditionalLanguageTests: XCTestCase {
     }
 
     func testHebrewPointingPreservesQuotesAndGroupsVocabulary() {
+        let presentation = "\u{FB2A}לום"
+        let composed = session("he", text: presentation, lemma: presentation, form: presentation, meaning: "hello", day: 3)
         let pointed = session("he", text: "שָׁלוֹם!", lemma: "שָׁלוֹם", form: "שָׁלוֹם", meaning: "hello")
         let plain = session("he", text: "שלום!", lemma: "שלום", form: "שלום", meaning: "hello", day: 2)
-        let words = LearningEngine.project([pointed, plain], languageID: "he").words
+        let words = LearningEngine.project([pointed, plain, composed], languageID: "he").words
         XCTAssertEqual(words.map(\.id), ["he|שלום|hello"])
+        XCTAssertEqual(words.first?.independentCount, 3)
         XCTAssertEqual(pointed.passages.first?.text, "שָׁלוֹם!")
         let caption = "קפה ב־20 ש״ח?"
         let segments = CaptionWords.segments(caption, languageID: "he")

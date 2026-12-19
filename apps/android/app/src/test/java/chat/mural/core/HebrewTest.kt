@@ -10,6 +10,7 @@ class HebrewTest {
             0.95, listOf("fragment"), "שָׁלוֹם!", "he")
         assertEquals("he|שלום|hello", pointed.key)
         assertEquals(pointed.copy(lemma = "שלום").key, pointed.key)
+        assertEquals(pointed.copy(lemma = "\uFB2Aלום").key, pointed.key)
         assertEquals("שָׁלוֹם!", pointed.quote)
         val hebrew = requireNotNull(LanguageRegistry.get("he"))
         assertTrue(TeachingPolicy.detectedLanguageMatches(hebrew, "iw-IL"))

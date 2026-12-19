@@ -85,6 +85,11 @@ A free Personal Team can run the app on your own phone; TestFlight and App Store
 
 The modules teach Norwegian Bokmål with an Eastern Norwegian voice target, Spanish from Spain, international English, French from France, German from Germany, Italian from Italy, Brazilian Portuguese, Standard Mandarin with Simplified Chinese, Standard Serbian (Ekavian, Latin script), Modern Standard Greek from Greece , Tagalog/Filipino from the Philippines, Dutch from the Netherlands, Standard Russian and Modern Israeli Hebrew. Each language has its own conversation themes, teaching guidance and progress. Valid regional alternatives are accepted; Serbian also accepts Cyrillic input. See the [new language guidance](docs/serbian-greek-tagalog.md) for writing, pronunciation and vocabulary rules.
 
+**Hebrew backups and earlier versions**
+
+- **Restoring a backup.** Use a version of Mural that supports Hebrew on the receiving phone. Older versions reject the entire backup if Hebrew is selected or any saved session is in Hebrew. Switching languages before exporting still includes those sessions.
+- **Downgrading.** After you select Hebrew or save a Hebrew conversation, an older version may fail to open your learning history in any language. On iPhone this can prevent startup. On Android it can block saving and importing. Keep the app and its data in place and update to a Hebrew-capable version to regain access.
+
 An active voice conversation continues when the phone dims, locks or Mural moves to the background. Android shows an ongoing notification with an End action. Returning to Mural restores the same conversation. Audio interruptions, the chosen duration and the existing silence limit still end the call.
 
 On iPhone, Mandarin includes optional pinyin in Talk, transcripts and word details. Chinese word lookup uses word boundaries, and the original characters remain available for copying from transcripts. Pinyin uses system dictionary readings; names, ambiguous words and tone changes in connected speech still need listening checks. Voice accent and teaching guidance are model instructions, and fluent-speaker review is still needed before making pronunciation or learning-effectiveness claims.

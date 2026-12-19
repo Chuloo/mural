@@ -103,6 +103,8 @@ public struct WordProposal: Codable, Sendable {
     public var key: String {
         var headword = lemma.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if language == "he" {
+            // Separate embedded marks in Hebrew presentation forms before removing pointing.
+            headword = headword.decomposedStringWithCanonicalMapping
             headword.unicodeScalars.removeAll { (0x0591...0x05C7).contains($0.value) && $0.properties.generalCategory == .nonspacingMark }
         }
         return language + "|" + headword + "|" + meaning.lowercased()
