@@ -210,6 +210,24 @@
       "detected": "en",
       "confidence": 0.99,
       "redirect": false
+    },
+    {
+      "language": "he",
+      "detected": "he-IL",
+      "confidence": 0.99,
+      "redirect": false
+    },
+    {
+      "language": "he",
+      "detected": "iw-IL",
+      "confidence": 0.99,
+      "redirect": false
+    },
+    {
+      "language": "he",
+      "detected": "en",
+      "confidence": 0.99,
+      "redirect": true
     }
   ]
 }
