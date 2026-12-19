@@ -156,6 +156,15 @@ final class AdditionalLanguageTests: XCTestCase {
         XCTAssertEqual(words, ["Može", "jedna", "kafa", "molim"])
     }
 
+    func testHebrewPresentationFormsShareVocabularyKeys() {
+        for (form, plain) in [("\u{FB20}יר", "עיר"), ("\u{FB21}ור", "אור"), ("\u{FB4F}", "אל")] {
+            let word = WordProposal(lemma: form, meaning: "test", form: form, kind: .independent,
+                                    confidence: 1, sourceIDs: [], quote: form, language: "he")
+            XCTAssertEqual(word.key, "he|\(plain)|test")
+            XCTAssertEqual(Array(word.quote.utf8), Array(form.utf8))
+        }
+    }
+
     func testHebrewPointingPreservesQuotesAndGroupsVocabulary() {
         let presentation = "\u{FB2A}לום"
         let composed = session("he", text: presentation, lemma: presentation, form: presentation, meaning: "hello", day: 3)

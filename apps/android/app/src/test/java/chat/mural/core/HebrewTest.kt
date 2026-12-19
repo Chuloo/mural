@@ -5,6 +5,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HebrewTest {
+    @Test fun presentationFormsShareVocabularyKeys() {
+        for ((form, plain) in listOf("\uFB20יר" to "עיר", "\uFB21ור" to "אור", "\uFB4F" to "אל")) {
+            val word = WordProposal(form, "test", form, EvidenceKind.independent, 1.0, emptyList(), form, "he")
+            assertEquals("he|$plain|test", word.key)
+            assertEquals(form, word.quote)
+        }
+    }
+
     @Test fun pointingDoesNotSplitVocabularyOrChangeTheSourceText() {
         val pointed = WordProposal("שָׁלוֹם", "hello", "שָׁלוֹם", EvidenceKind.independent,
             0.95, listOf("fragment"), "שָׁלוֹם!", "he")
