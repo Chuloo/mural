@@ -101,8 +101,9 @@ data class WordProposal(
             Normalizer.normalize(headword, Normalizer.Form.NFKD).filterNot {
                 it.code in 0x0591..0x05C7 && it.category == CharCategory.NON_SPACING_MARK
             }
-        } else headword.canonical()
-        return "$language|$keyLemma|${meaning.lowercase().canonical()}"
+        } else headword
+        // Match the NFC form used for hidden IDs, including accents in mixed-script words.
+        return "$language|${keyLemma.canonical()}|${meaning.lowercase().canonical()}"
     }
 }
 
