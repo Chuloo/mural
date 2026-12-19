@@ -2,7 +2,7 @@ import XCTest
 @testable import MuralCore
 
 final class AdditionalLanguageTests: XCTestCase {
-    private let ids = ["de", "it", "pt", "zh", "sr", "el", "tl", "nl", "ru"]
+    private let ids = ["de", "it", "pt", "zh", "sr", "el", "tl", "nl", "ru", "he"]
     private let samples = [
         ("de", "Ich gehe über die Straße.", "die Straße", "Straße", "street"),
         ("it", "Vorrei un caffè.", "un caffè", "caffè", "coffee"),
@@ -12,7 +12,8 @@ final class AdditionalLanguageTests: XCTestCase {
         ("tl", "Mag-aaral ako araw-araw.", "mag-aral", "Mag-aaral", "study"),
         ("el", "Θα ήθελα έναν καφέ.", "καφές", "καφέ", "coffee"),
         ("nl", "Ik fiets naar huis.", "fietsen", "fiets", "to cycle"),
-        ("ru", "Я читаю книгу.", "книга", "книгу", "book")
+        ("ru", "Я читаю книгу.", "книга", "книгу", "book"),
+        ("he", "קניתי ספר ב־20 ש״ח.", "לקנות", "קניתי", "to buy")
     ]
 
     private func session(_ id: String, text: String = "radio", lemma: String = "radio", form: String = "radio", meaning: String = "radio", day: Int = 0, supported: Bool = false, typed: Bool = false) -> SessionRecord {
@@ -29,8 +30,8 @@ final class AdditionalLanguageTests: XCTestCase {
     }
 
     func testRegistrationPreservesOldIDsAndSetsRequestedVarieties() {
-        XCTAssertEqual(LanguageRegistry.all.map(\.id), ["nb", "es", "en", "fr", "de", "it", "pt", "zh", "sr", "el", "tl", "nl", "ru"])
-        for (id, locale, greeting) in [("de", "de-DE", "Hallo!"), ("it", "it-IT", "Ciao!"), ("pt", "pt-BR", "Olá!"), ("zh", "zh-CN", "你好！"), ("sr", "sr-Latn-RS", "Zdravo!"), ("el", "el-GR", "Γεια σου!"), ("tl", "tl-PH", "Kumusta!"), ("nl", "nl-NL", "Hoi!"), ("ru", "ru-RU", "Привет!")] {
+        XCTAssertEqual(LanguageRegistry.all.map(\.id), ["nb", "es", "en", "fr", "de", "it", "pt", "zh", "sr", "el", "tl", "nl", "ru", "he"])
+        for (id, locale, greeting) in [("de", "de-DE", "Hallo!"), ("it", "it-IT", "Ciao!"), ("pt", "pt-BR", "Olá!"), ("zh", "zh-CN", "你好！"), ("sr", "sr-Latn-RS", "Zdravo!"), ("el", "el-GR", "Γεια σου!"), ("tl", "tl-PH", "Kumusta!"), ("nl", "nl-NL", "Hoi!"), ("ru", "ru-RU", "Привет!"), ("he", "he-IL", "שלום!")] {
             XCTAssertEqual(LanguageRegistry.module(for: id)?.locale, locale)
             XCTAssertEqual(LanguageRegistry.module(for: id)?.greeting, greeting)
         }
@@ -153,6 +154,31 @@ final class AdditionalLanguageTests: XCTestCase {
         XCTAssertTrue(serbian.lemmaGuidance.contains("Cyrillic, ijekavian or undiacritized input"))
         let words = CaptionWords.segments("Može jedna kafa, molim?", languageID: "sr").compactMap(\.lookup)
         XCTAssertEqual(words, ["Može", "jedna", "kafa", "molim"])
+    }
+
+    func testHebrewPresentationFormsShareVocabularyKeys() {
+        for (form, plain) in [("\u{FB20}יר", "עיר"), ("\u{FB21}ור", "אור"), ("\u{FB4F}", "אל")] {
+            let word = WordProposal(lemma: form, meaning: "test", form: form, kind: .independent,
+                                    confidence: 1, sourceIDs: [], quote: form, language: "he")
+            XCTAssertEqual(word.key, "he|\(plain)|test")
+            XCTAssertEqual(Array(word.quote.utf8), Array(form.utf8))
+        }
+    }
+
+    func testHebrewPointingPreservesQuotesAndGroupsVocabulary() {
+        let presentation = "\u{FB2A}לום"
+        let composed = session("he", text: presentation, lemma: presentation, form: presentation, meaning: "hello", day: 3)
+        let pointed = session("he", text: "שָׁלוֹם!", lemma: "שָׁלוֹם", form: "שָׁלוֹם", meaning: "hello")
+        let plain = session("he", text: "שלום!", lemma: "שלום", form: "שלום", meaning: "hello", day: 2)
+        let words = LearningEngine.project([pointed, plain, composed], languageID: "he").words
+        XCTAssertEqual(words.map(\.id), ["he|שלום|hello"])
+        XCTAssertEqual(words.first?.independentCount, 3)
+        XCTAssertEqual(pointed.passages.first?.text, "שָׁלוֹם!")
+        let caption = "קפה ב־20 ש״ח?"
+        let segments = CaptionWords.segments(caption, languageID: "he")
+        XCTAssertEqual(segments.map(\.text).joined(), caption)
+        XCTAssertEqual(segments.compactMap(\.lookup), ["קפה", "ב־20", "ש״ח"])
+        XCTAssertTrue(TeachingPolicy.detectedLanguageMatches(language: .hebrew, detectedLanguageID: "iw-IL"))
     }
 
     func testPinyinUsesWordReadingsAndNormalizesUmlautVowels() {

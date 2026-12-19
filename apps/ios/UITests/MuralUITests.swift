@@ -179,7 +179,8 @@ final class MuralUITests: XCTestCase {
             ("Mandarin Chinese · Mainland China", "Mandarin Chinese", "你好！", "喝杯咖啡？"),
             ("Tagalog (Filipino) · Philippines", "Tagalog (Filipino)", "Kumusta!", "Kape tayo?"),
             ("Dutch · Netherlands", "Dutch", "Hoi!", "Een koffie?"),
-            ("Russian · Standard", "Russian", "Привет!", "Выпьем кофе?")
+            ("Russian · Standard", "Russian", "Привет!", "Выпьем кофе?"),
+            ("Hebrew · Modern Israeli", "Hebrew", "שלום!", "קפה ביחד?")
         ] {
             app.buttons["Settings"].tap()
             app.buttons["learning-language-picker"].tap()
@@ -1078,6 +1079,7 @@ final class MuralUITests: XCTestCase {
     }
 
     func testDutchOnboarding() { checkNewOnboarding(id: "nl", greeting: "Hoi!") }
+    func testHebrewOnboarding() { checkNewOnboarding(id: "he", greeting: "שלום!") }
     func testRussianOnboarding() { checkNewOnboarding(id: "ru", greeting: "Привет!") }
 
     func testDutchAndRussianMeaningChoicesReachTalk() {

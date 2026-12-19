@@ -100,7 +100,15 @@ public struct WordProposal: Codable, Sendable {
         self.lemma = lemma; self.meaning = meaning; self.form = form; self.kind = kind
         self.confidence = confidence; self.sourceIDs = sourceIDs; self.quote = quote; self.language = language
     }
-    public var key: String { language + "|" + lemma.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() + "|" + meaning.lowercased() }
+    public var key: String {
+        var headword = lemma.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if language == "he" {
+            // Expand Hebrew ligatures and presentation forms before removing pointing.
+            headword = headword.decomposedStringWithCompatibilityMapping
+            headword.unicodeScalars.removeAll { (0x0591...0x05C7).contains($0.value) && $0.properties.generalCategory == .nonspacingMark }
+        }
+        return language + "|" + headword + "|" + meaning.lowercased()
+    }
 }
 
 public struct Assessment: Codable, Identifiable, Sendable {

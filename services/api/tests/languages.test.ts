@@ -25,6 +25,7 @@ test('all native locales reach the provider with the intended regional speech ta
       ['el-GR', 'Modern Standard Greek as spoken in Greece'],
       ['tl-PH', 'Tagalog as spoken in the Philippines'],
       ['nl-NL', 'Standard Dutch as spoken in the Netherlands'],
+      ['he-IL', 'Modern Israeli Hebrew'],
       ['ru-RU', 'Standard Russian with Cyrillic writing']
     ]) {
       assert.equal(supportsLanguage(locale!), true, locale);
@@ -37,7 +38,7 @@ test('all native locales reach the provider with the intended regional speech ta
       assert.equal(supportsLanguage(unsupported), false);
       await assert.rejects(provider.create('v=0', unsupported), { code: 'invalid_language' });
     }
-    assert.equal(requests.length, 14);
+    assert.equal(requests.length, 15);
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
@@ -51,7 +52,7 @@ test('hosted admission accepts every locale shipped by Android and iOS', async (
   const swift = await Promise.all((await readdir(directory)).filter(name => name.endsWith('.swift'))
     .map(name => readFile(new URL(name, directory), 'utf8')));
   const iosLocales = swift.flatMap(source => [...source.matchAll(/locale: "([^"\n]+)"/g)].map(match => match[1]!)).sort();
-  assert.equal(androidLocales.length, 13);
+  assert.equal(androidLocales.length, 14);
   assert.deepEqual(androidLocales, iosLocales);
   for (const locale of androidLocales) assert.equal(supportsLanguage(locale), true, `Native locale rejected: ${locale}`);
   assert.equal(supportsLanguage('en-US'), true, 'Preserve existing client compatibility');

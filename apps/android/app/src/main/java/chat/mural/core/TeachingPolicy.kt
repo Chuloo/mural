@@ -117,7 +117,7 @@ Log at most 6 useful words/chunks from the TARGET user passage. sourceIDs must b
     }
     // Detectors often label Latin-script Serbian as Croatian or Bosnian. These share one
     // standard base, so they must not trigger a redirect away from correct Serbian.
-    private val equivalentLanguageIDs = mapOf("sr" to setOf("hr", "bs", "sh", "cnr"))
+    private val equivalentLanguageIDs = mapOf("sr" to setOf("hr", "bs", "sh", "cnr"), "he" to setOf("iw"))
     fun detectedLanguageMatches(language:LanguageModule,detectedLanguageID:String):Boolean {
         val detected = detectedLanguageID.replace('_', '-').lowercase()
         val target = language.id.lowercase()

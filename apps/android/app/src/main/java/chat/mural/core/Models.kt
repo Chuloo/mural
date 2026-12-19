@@ -2,6 +2,7 @@ package chat.mural.core
 
 import java.util.UUID
 import java.net.URI
+import java.text.Normalizer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
@@ -84,7 +85,7 @@ object Transcript {
 }
 
 /** Swift compares strings by canonical equivalence; Kotlin needs the same form on both sides. */
-fun String.canonical(): String = java.text.Normalizer.normalize(this, java.text.Normalizer.Form.NFC)
+fun String.canonical(): String = Normalizer.normalize(this, Normalizer.Form.NFC)
 
 fun String.containsCanonical(other: String): Boolean = canonical().contains(other.canonical(), ignoreCase = true)
 
@@ -93,7 +94,18 @@ data class WordProposal(
     val lemma: String, val meaning: String, val form: String, val kind: EvidenceKind,
     val confidence: Double, val sourceIDs: List<String>, val quote: String,
     val language: String = LanguageRegistry.defaultID
-) { val key get() = "${language}|${lemma.trim().lowercase().canonical()}|${meaning.lowercase().canonical()}" }
+) {
+    val key: String get() {
+        val headword = lemma.trim().lowercase()
+        val keyLemma = if (language == "he") {
+            Normalizer.normalize(headword, Normalizer.Form.NFKD).filterNot {
+                it.code in 0x0591..0x05C7 && it.category == CharCategory.NON_SPACING_MARK
+            }
+        } else headword
+        // Match the NFC form used for hidden IDs, including accents in mixed-script words.
+        return "$language|${keyLemma.canonical()}|${meaning.lowercase().canonical()}"
+    }
+}
 
 @Serializable
 data class Assessment(
